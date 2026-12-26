@@ -215,8 +215,8 @@ fn build_matrix_covers_five_targets() {
     let js = jobs(&wf);
     let build = job(&js, "build").join("\n");
     for (target, os) in [
-        ("aarch64-apple-darwin", "macos-14"),
-        ("x86_64-apple-darwin", "macos-14"),
+        ("aarch64-apple-darwin", "macos-15"),
+        ("x86_64-apple-darwin", "macos-15"),
         ("x86_64-unknown-linux-gnu", "ubuntu-latest"),
         ("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm"),
         ("x86_64-pc-windows-msvc", "windows-latest"),
