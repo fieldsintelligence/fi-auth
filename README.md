@@ -427,7 +427,7 @@ sha256sum --check --ignore-missing SHA256SUMS.txt   # Linux
 shasum -a 256 --check SHA256SUMS.txt                # macOS
 ```
 
-On Windows, compare `(Get-FileHash .\fi-token-v0.1.0-x86_64-pc-windows-msvc.zip).Hash`
+On Windows, compare `(Get-FileHash .\fi-token-v0.2.0-x86_64-pc-windows-msvc.zip).Hash`
 with the matching line in `SHA256SUMS.txt`.
 
 #### cargo binstall
