@@ -1,0 +1,188 @@
+# Builds precompiled fi-token binaries for a release tag and attaches
+# them, with SHA256SUMS.txt, to the GitHub Release. Runs on v* tag pushes
+# and on manual dispatch (optionally naming the tag, to backfill a release).
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build (for example v0.1.0). Empty uses the latest release, or the selected ref.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-tag:
+    name: resolve-tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Resolve the release tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            tag=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+            if [ -z "$tag" ] && [ "$REF_TYPE" = "tag" ]; then
+              tag="$REF_NAME"
+            fi
+          fi
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'; then
+            echo "not a release tag: '$tag'" >&2
+            exit 1
+          fi
+          if ! gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "tag $tag does not exist in $GH_REPO" >&2
+            exit 1
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          printf 'building release %s\n' "$tag"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: resolve-tag
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.resolve-tag.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the toolchain; this adds the target's std.
+      - name: Add the target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add "$TARGET"
+          rustc --version
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "$TARGET"
+
+      - name: Package (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="fi-token-${TAG}-${TARGET}"
+          mkdir -p stage out
+          cp "target/$TARGET/release/fi-token" LICENSE README.md stage/
+          tar -C stage -czf "out/$name.tar.gz" fi-token LICENSE README.md
+          tar -tzf "out/$name.tar.gz"
+
+      - name: Package (zip)
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="fi-token-${TAG}-${TARGET}"
+          mkdir -p stage out
+          cp "target/$TARGET/release/fi-token.exe" LICENSE README.md stage/
+          (cd stage && 7z a -tzip "../out/$name.zip" fi-token.exe LICENSE README.md >/dev/null)
+          7z l "out/$name.zip"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-release:
+    name: publish-release
+    needs: [resolve-tag, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.resolve-tag.outputs.tag }}
+    steps:
+      - name: Download every archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Write SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd assets
+          expected=$(printf '%s\n' \
+            "fi-token-${TAG}-aarch64-apple-darwin.tar.gz" \
+            "fi-token-${TAG}-aarch64-unknown-linux-gnu.tar.gz" \
+            "fi-token-${TAG}-x86_64-apple-darwin.tar.gz" \
+            "fi-token-${TAG}-x86_64-pc-windows-msvc.zip" \
+            "fi-token-${TAG}-x86_64-unknown-linux-gnu.tar.gz")
+          actual=$(find . -maxdepth 1 -type f -printf "%f\n" | LC_ALL=C sort)
+          if [ "$actual" != "$expected" ]; then
+            printf 'unexpected assets:\n%s\n' "$actual" >&2
+            exit 1
+          fi
+          sha256sum fi-token-"$TAG"-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attach the archives to the GitHub Release
+        run: |
+          set -euo pipefail
+          cd assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" fi-token-"$TAG"-* SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" fi-token-"$TAG"-* SHA256SUMS.txt --verify-tag --generate-notes --title "$TAG"
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[].name'
