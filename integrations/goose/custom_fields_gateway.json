@@ -1,0 +1,25 @@
+{
+  "name": "custom_fields_gateway",
+  "engine": "openai",
+  "display_name": "Fields Intelligence",
+  "description": "Fields Intelligence gateway. Credentials come from `fi-token print`; run `fi-token login` first.",
+  "base_url": "https://ai.fieldsintelligence.com/v1",
+  "models": [
+    {
+      "name": "fields-core",
+      "context_limit": 262144
+    },
+    {
+      "name": "fields-aux",
+      "context_limit": 262144
+    }
+  ],
+  "dynamic_models": false,
+  "requires_auth": true,
+  "auth": {
+    "command": "fi-token",
+    "args": ["print"],
+    "refresh_interval": 60,
+    "timeout_seconds": 15
+  }
+}

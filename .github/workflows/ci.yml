@@ -1,0 +1,177 @@
+# Lean CI for fi-token. One path-unfiltered workflow so the required
+# check named `ci` reports on every pull request and every push to main,
+# including docs-only ones.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record that the workflow started
+        run: |
+          printf 'changes started on %s\n' "${GITHUB_EVENT_NAME}"
+
+  check:
+    needs: changes
+    if: needs.changes.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Secret Service
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          printf 'Acquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          sudo apt-get update
+          # gnome-keyring talks Secret Service. dbus-x11 provides dbus-run-session.
+          # keyring's vendored feature builds libdbus from source, so libdbus-1-dev
+          # is not installed. gcc, g++, make, pkg-config, and dbus are already
+          # on the runner image.
+          sudo apt-get install -y --no-install-recommends \
+            gnome-keyring \
+            dbus-x11
+
+      # The runner image ships its own stable toolchain. The crate cache hashes
+      # every installed toolchain, so keep only the one pinned in rust-toolchain.toml.
+      - name: Remove toolchains other than the pinned one
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            case "$t" in
+              "$pinned"-*) ;;
+              *) rustup toolchain uninstall "$t" ;;
+            esac
+          done
+          rustup toolchain list
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          components: rustfmt, clippy
+          build-warnings: warn
+          cache: true
+          cache-workspaces: |
+            . -> target
+          cache-shared-key: fi-token
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format and clippy
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test against an unlocked Secret Service
+        run: |
+          set -euo pipefail
+          # GitHub runners sometimes have no XDG_RUNTIME_DIR. gnome-keyring and
+          # the session bus both need a 0700 directory there.
+          if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
+            export XDG_RUNTIME_DIR="${RUNNER_TEMP:-/tmp}/fi-token-runtime"
+            mkdir -p "$XDG_RUNTIME_DIR"
+            chmod 700 "$XDG_RUNTIME_DIR"
+          fi
+          # A set DISPLAY lets gcr-prompter wait on a GUI. This runner has none.
+          unset DISPLAY
+          log="${RUNNER_TEMP:-/tmp}/fi-token-test.log"
+          dbus-run-session -- bash -s <<'SESSION' 2>&1 | tee "$log"
+          set -euo pipefail
+          # gnome-keyring 46: an empty password *line* creates and unlocks the
+          # login keyring. EOF (</dev/null) starts the graphical prompter, which
+          # exits immediately when DISPLAY is unset and leaves no collection.
+          printf '\n' | gnome-keyring-daemon --unlock --components=secrets
+          ready=0
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            # ListNames on the bus daemon, not a call to org.freedesktop.secrets:
+            # calling the well-known name before our daemon owns it activates a
+            # second gnome-keyring and the two fight over the keyring file.
+            names=$(dbus-send --session --dest=org.freedesktop.DBus \
+              --type=method_call --print-reply \
+              /org/freedesktop/DBus org.freedesktop.DBus.ListNames || true)
+            case "$names" in
+              *org.freedesktop.secrets*) ready=1; break ;;
+            esac
+            sleep 0.25
+          done
+          if [ "$ready" != 1 ]; then
+            echo "org.freedesktop.secrets never appeared on the session bus" >&2
+            exit 1
+          fi
+          locked=$(dbus-send --session --dest=org.freedesktop.secrets \
+            --print-reply --type=method_call \
+            /org/freedesktop/secrets/collection/login \
+            org.freedesktop.DBus.Properties.Get \
+            string:org.freedesktop.Secret.Collection string:Locked)
+          printf '%s\n' "$locked"
+          case "$locked" in
+            *"boolean false"*) ;;
+            *)
+              echo "login keyring is not unlocked; refusing to run tests" >&2
+              exit 1
+              ;;
+          esac
+          echo "Secret Service login collection is unlocked"
+          export FIELDS_REAL_KEYRING=1
+          cargo test --locked -- --nocapture
+          SESSION
+          if ! grep -F "fi-token: real keyring round-trip stored, read, and deleted" "$log"; then
+            echo "real keyring test did not run; Secret Service was down or the test skipped" >&2
+            exit 1
+          fi
+
+  ci:
+    name: ci
+    needs: [changes, check]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Report
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          printf 'changes=%s check=%s draft=%s\n' "$CHANGES_RESULT" "$CHECK_RESULT" "$IS_DRAFT"
+          pass=no
+          if [ "$CHANGES_RESULT" != success ]; then
+            printf '::error::ci: changes was %s (skipped, failed, or cancelled must fail the aggregator)\n' "$CHANGES_RESULT"
+            exit 1
+          fi
+          if [ "$CHECK_RESULT" = success ]; then
+            pass=yes
+          elif [ "$CHECK_RESULT" = skipped ] && [ "$IS_DRAFT" = true ]; then
+            pass=yes
+          fi
+          if [ "$pass" != yes ]; then
+            printf '::error::ci: check was %s\n' "$CHECK_RESULT"
+            exit 1
+          fi
+          printf 'ci: pass\n'

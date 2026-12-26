@@ -1,0 +1,63 @@
+//! `fi-token`: Fields Intelligence OIDC login and short-lived access-token
+//! printing for Goose and the grok CLI.
+//!
+//! - `print` (what Goose runs) prints the cached access token if it is
+//!   present, well formed, private and unexpired; otherwise it tries one
+//!   refresh with the refresh token from the OS keychain. Any failure prints
+//!   nothing on stdout and exits non-zero (fail closed).
+//! - `login` (run by a person) does an OIDC authorization-code flow with
+//!   PKCE S256 as a public client (no client secret). It opens the browser
+//!   to a loopback `/start` link and prints that link only if the browser
+//!   cannot be opened. The access token, its expiry, and the ID token (when
+//!   the issuer sends one) go to a 0600 file; the refresh token only to the
+//!   keychain, and only when that keychain can
+//!   keep it. Otherwise `offline_access` is not requested. A refresh token
+//!   that arrives anyway is dropped, the cache is not written, and login
+//!   fails with [`messages::REFRESH_TOKEN_MAY_BE_LIVE`]. `login --fresh`
+//!   sends `prompt=login`.
+//! - `logout` revokes the refresh token at the issuer (RFC 7009), opens the
+//!   provider's end-session URL in the browser, then deletes the local cache
+//!   and the keychain entry. `--local-only` deletes only the local state.
+//!   The cache file holds the access token, its expiry, and the ID token
+//!   when the issuer sent one. The refresh token stays in the keychain.
+//! - `preflight` checks that a host resolves to a public address (or a
+//!   reachable Fields mesh address) before login or install uses it.
+//!   `preflight --cache` checks only the cache path (no keychain, no
+//!   network) and exits [`cache::PREFLIGHT_CACHE_EXIT`] when it is not
+//!   usable. `print` does not resolve a host: Goose calls it on the hot
+//!   path, and a fresh cache is a local file read.
+//! - `goose install` writes the Fields Intelligence custom provider file
+//!   into Goose's config directory, with `auth.command` set to this
+//!   binary's absolute path.
+//! - `grok install` merges the Fields Intelligence models and auth
+//!   provider into `~/.grok/config.toml` without clobbering the user's
+//!   other grok-build settings.
+
+pub mod cache;
+pub mod callback;
+pub mod config;
+pub mod goose;
+pub mod grok_build;
+pub(crate) mod install;
+pub mod login;
+pub mod logout;
+pub mod messages;
+pub mod oidc;
+pub mod pkce;
+pub mod preflight;
+pub mod print;
+pub mod store;
+
+/// Seconds a token must still have left before `print` hands it out.
+///
+/// The provider JSON sets Goose's `refresh_interval` to the same value, so
+/// a token Goose has cached is never past its expiry when it is sent.
+pub const EXPIRY_MARGIN_SECS: u64 = 60;
+
+/// Seconds since the Unix epoch.
+pub fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}

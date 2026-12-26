@@ -1,0 +1,282 @@
+//! Install the Fields Intelligence custom provider for Goose.
+//!
+//! `fi-token goose install` writes [`PROVIDER_FILE`] into Goose's config
+//! directory. The `fi-token` binary is already built or installed; this
+//! module does not invoke `cargo`, `install`, or `sed`.
+//!
+//! Path resolution, JSON rewriting, preflight, and the file write are
+//! separate so tests can inject env values and fake [`Resolver`] /
+//! [`Connector`] implementations.
+
+use crate::install;
+use crate::preflight::{Connector, Resolver};
+use serde_json::Value;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Provider template. The same file `tests/provider_json.rs` reads.
+pub const PROVIDER_TEMPLATE: &str =
+    include_str!("../integrations/goose/custom_fields_gateway.json");
+
+/// File name Goose loads from `custom_providers/`.
+pub const PROVIDER_FILE: &str = "custom_fields_gateway.json";
+
+fn absolute(v: Option<String>) -> Option<PathBuf> {
+    v.map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+/// Goose config directory.
+///
+/// Same precedence as Goose's `Paths::config_dir()`:
+/// 1. `$GOOSE_PATH_ROOT/config` when `GOOSE_PATH_ROOT` is absolute
+/// 2. `$XDG_CONFIG_HOME/goose` when `XDG_CONFIG_HOME` is absolute
+/// 3. `$HOME/.config/goose` when `HOME` is absolute
+///
+/// A relative or empty value is ignored. Missing or relative `HOME` is an
+/// error when the first two variables do not supply an absolute path.
+pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
+    if let Some(root) = absolute(env("GOOSE_PATH_ROOT")) {
+        return Ok(root.join("config"));
+    }
+    if let Some(xdg) = absolute(env("XDG_CONFIG_HOME")) {
+        return Ok(xdg.join("goose"));
+    }
+    match absolute(env("HOME")) {
+        Some(home) => Ok(home.join(".config").join("goose")),
+        None => Err(
+            "cannot locate the Goose config directory (set HOME, or GOOSE_PATH_ROOT or XDG_CONFIG_HOME, to an absolute path)"
+                .into(),
+        ),
+    }
+}
+
+/// `<goose_config>/custom_providers/custom_fields_gateway.json`.
+pub fn provider_destination(goose_config: &Path) -> PathBuf {
+    goose_config.join("custom_providers").join(PROVIDER_FILE)
+}
+
+/// Absolute path written into `auth.command`.
+///
+/// `--bin` wins when present. Otherwise `current_exe` is used. Both must be
+/// absolute so Goose can run the command without a shell or `PATH` lookup.
+pub fn resolve_bin(bin_override: Option<&Path>, current_exe: &Path) -> Result<PathBuf, String> {
+    install::resolve_bin(bin_override, current_exe)
+}
+
+/// `base_url` must start with `https://` before any preflight runs.
+pub fn require_https_base_url(base_url: &str) -> Result<(), String> {
+    install::require_https_base_url("provider base_url", base_url)
+}
+
+/// Parse `template`, set `auth.command` to `bin`, and return pretty JSON
+/// plus the provider `base_url`.
+pub fn build_provider_json(template: &str, bin: &Path) -> Result<(String, String), String> {
+    let mut value: Value =
+        serde_json::from_str(template).map_err(|e| format!("provider JSON is invalid: {e}"))?;
+    let base_url = value
+        .get("base_url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "provider JSON has no base_url".to_string())?
+        .to_string();
+    let command = bin
+        .to_str()
+        .ok_or_else(|| "fi-token binary path is not valid UTF-8".to_string())?;
+    let auth = value
+        .get_mut("auth")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "provider JSON has no auth object".to_string())?;
+    if !auth.contains_key("command") {
+        return Err("provider JSON has no auth.command".into());
+    }
+    auth.insert("command".into(), Value::String(command.to_string()));
+    let mut body = serde_json::to_string_pretty(&value)
+        .map_err(|e| format!("cannot serialize provider JSON: {e}"))?;
+    body.push('\n');
+    Ok((body, base_url))
+}
+
+/// Configured issuer, then the provider `base_url`, through [`crate::preflight::run`].
+pub fn run_install_preflight(
+    issuer: &str,
+    base_url: &str,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    install::run_install_preflight(issuer, base_url, resolver, connector, err)
+}
+
+/// Write `body` to `path` atomically. On Unix the file is mode `0600`.
+/// Creates `custom_providers/` (and missing parents) when needed.
+pub fn write_provider_file(path: &Path, body: &str) -> Result<(), String> {
+    install::write_atomic_private(path, body, PROVIDER_FILE)
+}
+
+/// Resolve paths, rewrite the provider JSON, preflight, then write the file.
+///
+/// Preflight failure leaves any existing provider file untouched and does
+/// not create a new one.
+#[allow(clippy::too_many_arguments)]
+pub fn install(
+    env: impl Fn(&str) -> Option<String>,
+    bin_override: Option<&Path>,
+    current_exe: &Path,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    diag: &mut dyn Write,
+    out: &mut dyn Write,
+) -> Result<PathBuf, String> {
+    install_from_template(
+        env,
+        bin_override,
+        current_exe,
+        PROVIDER_TEMPLATE,
+        resolver,
+        connector,
+        diag,
+        out,
+    )
+}
+
+/// [`install`] with an explicit provider template. Production uses
+/// [`PROVIDER_TEMPLATE`]. Tests pass a mutated copy to cover a bad `base_url`.
+#[allow(clippy::too_many_arguments)]
+pub fn install_from_template(
+    env: impl Fn(&str) -> Option<String>,
+    bin_override: Option<&Path>,
+    current_exe: &Path,
+    template: &str,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    diag: &mut dyn Write,
+    out: &mut dyn Write,
+) -> Result<PathBuf, String> {
+    let goose_config = config_dir(&env)?;
+    let dest = provider_destination(&goose_config);
+    let bin = resolve_bin(bin_override, current_exe)?;
+    let (body, base_url) = build_provider_json(template, &bin)?;
+    require_https_base_url(&base_url)?;
+    let cfg = install::load_install_config(&env)?;
+    run_install_preflight(&cfg.issuer, &base_url, resolver, connector, diag)?;
+    write_provider_file(&dest, &body)?;
+    let _ = writeln!(out, "Installed {}", dest.display());
+    let _ = writeln!(out);
+    let _ = writeln!(out, "Next:");
+    let _ = writeln!(out, "  1. {} login", bin.display());
+    let _ = writeln!(out, "     (defaults to the fi-token client)");
+    let _ = writeln!(
+        out,
+        "  2. In Goose, pick the \"Fields Intelligence\" provider and model fields-core (or fields-aux)."
+    );
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        move |k| map.get(k).cloned()
+    }
+
+    #[test]
+    fn goose_path_root_wins_when_absolute() {
+        let dir = config_dir(env_of(&[
+            ("GOOSE_PATH_ROOT", "/goose-root"),
+            ("XDG_CONFIG_HOME", "/xdg"),
+            ("HOME", "/home/u"),
+        ]))
+        .unwrap();
+        assert_eq!(dir, PathBuf::from("/goose-root/config"));
+    }
+
+    #[test]
+    fn xdg_config_home_used_when_goose_root_missing_or_relative() {
+        let from_xdg =
+            config_dir(env_of(&[("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/u")])).unwrap();
+        assert_eq!(from_xdg, PathBuf::from("/xdg/goose"));
+
+        let relative_root = config_dir(env_of(&[
+            ("GOOSE_PATH_ROOT", "relative-root"),
+            ("XDG_CONFIG_HOME", "/xdg"),
+            ("HOME", "/home/u"),
+        ]))
+        .unwrap();
+        assert_eq!(relative_root, PathBuf::from("/xdg/goose"));
+    }
+
+    #[test]
+    fn home_fallback_and_relative_xdg_ignored() {
+        let dir = config_dir(env_of(&[
+            ("XDG_CONFIG_HOME", "rel-xdg"),
+            ("HOME", "/home/u"),
+        ]))
+        .unwrap();
+        assert_eq!(dir, PathBuf::from("/home/u/.config/goose"));
+    }
+
+    #[test]
+    fn missing_or_relative_home_fails_when_no_absolute_override() {
+        let missing = config_dir(env_of(&[])).unwrap_err();
+        assert!(missing.contains("HOME"), "{missing}");
+        let relative = config_dir(env_of(&[("HOME", "not-absolute")])).unwrap_err();
+        assert!(relative.contains("HOME"), "{relative}");
+        let empty = config_dir(env_of(&[("HOME", "")])).unwrap_err();
+        assert!(empty.contains("HOME"), "{empty}");
+    }
+
+    #[test]
+    fn absolute_goose_root_does_not_need_home() {
+        let dir = config_dir(env_of(&[("GOOSE_PATH_ROOT", "/goose-root")])).unwrap();
+        assert_eq!(dir, PathBuf::from("/goose-root/config"));
+    }
+
+    #[test]
+    fn provider_json_sets_auth_command_including_sed_breakers() {
+        let bin = Path::new("/opt/fi token/\"weird\"|bin&x\\y/fi-token");
+        let (body, base_url) = build_provider_json(PROVIDER_TEMPLATE, bin).unwrap();
+        assert_eq!(base_url, "https://ai.fieldsintelligence.com/v1");
+        let value: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["auth"]["command"], bin.to_str().unwrap());
+        assert_eq!(value["auth"]["args"], serde_json::json!(["print"]));
+        assert_eq!(value["name"], "custom_fields_gateway");
+        assert_eq!(value["models"][0]["name"], "fields-core");
+        assert_eq!(value["models"][0]["context_limit"], 262144);
+        assert_eq!(value["models"][1]["name"], "fields-aux");
+        assert_eq!(value["models"][1]["context_limit"], 262144);
+        assert_eq!(value["models"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn https_base_url_is_required() {
+        assert!(require_https_base_url("https://ai.fieldsintelligence.com/v1").is_ok());
+        for bad in [
+            "http://ai.fieldsintelligence.com/v1",
+            "https:/missing-slash",
+            "ai.fieldsintelligence.com/v1",
+            "",
+        ] {
+            let err = require_https_base_url(bad).unwrap_err();
+            assert!(err.contains("https://"), "{err}");
+        }
+    }
+
+    #[test]
+    fn resolve_bin_requires_absolute_paths() {
+        let exe = Path::new("/usr/local/bin/fi-token");
+        assert_eq!(resolve_bin(None, exe).unwrap(), exe);
+        assert_eq!(
+            resolve_bin(Some(Path::new("/opt/fi-token")), exe).unwrap(),
+            PathBuf::from("/opt/fi-token")
+        );
+        let rel = resolve_bin(Some(Path::new("fi-token")), exe).unwrap_err();
+        assert!(rel.contains("absolute"), "{rel}");
+        let rel_exe = resolve_bin(None, Path::new("target/debug/fi-token")).unwrap_err();
+        assert!(rel_exe.contains("absolute"), "{rel_exe}");
+    }
+}

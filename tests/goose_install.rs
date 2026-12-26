@@ -1,0 +1,329 @@
+//! Goose provider install: paths, JSON, atomic write, preflight abort, CLI.
+//!
+//! Fakes only: no DNS, no TCP, no real personal data.
+#![cfg(unix)]
+
+use fi_token::goose::{
+    build_provider_json, config_dir, install, install_from_template, provider_destination,
+    write_provider_file, PROVIDER_TEMPLATE,
+};
+use fi_token::preflight::{Connector, Resolver};
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+const PUBLIC: &str = "209.97.151.153";
+const PRIVATE: &str = "192.168.1.1";
+const BIN: &str = "/opt/fi-token/bin/fi-token";
+
+fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+    let map: HashMap<String, String> = pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect();
+    move |k| map.get(k).cloned()
+}
+
+struct FixedResolver {
+    addr: IpAddr,
+}
+
+impl FixedResolver {
+    fn new(addr: &str) -> Self {
+        Self {
+            addr: addr.parse().unwrap(),
+        }
+    }
+}
+
+impl Resolver for FixedResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>, String> {
+        Ok(vec![self.addr])
+    }
+}
+
+struct PanicResolver;
+
+impl Resolver for PanicResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        panic!("preflight resolved {host} before the https check");
+    }
+}
+
+struct NoConnector;
+
+impl Connector for NoConnector {
+    fn connect(&self, addr: SocketAddr, _: Duration) -> bool {
+        panic!("preflight probed {addr}");
+    }
+}
+
+fn mode_of(path: &Path) -> u32 {
+    std::fs::symlink_metadata(path)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+fn install_ok(root: &Path, bin: Option<&Path>) -> PathBuf {
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let resolver = FixedResolver::new(PUBLIC);
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let dest = install(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            ("GOOSE_PATH_ROOT", root.join("goose-root").to_str().unwrap()),
+        ]),
+        bin,
+        Path::new(BIN),
+        &resolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap();
+    dest
+}
+
+#[test]
+fn config_dir_precedence_matches_goose() {
+    assert_eq!(
+        config_dir(env_of(&[
+            ("GOOSE_PATH_ROOT", "/g"),
+            ("XDG_CONFIG_HOME", "/x"),
+            ("HOME", "/h"),
+        ]))
+        .unwrap(),
+        PathBuf::from("/g/config")
+    );
+    assert_eq!(
+        config_dir(env_of(&[("XDG_CONFIG_HOME", "/x"), ("HOME", "/h")])).unwrap(),
+        PathBuf::from("/x/goose")
+    );
+    assert_eq!(
+        config_dir(env_of(&[("HOME", "/h")])).unwrap(),
+        PathBuf::from("/h/.config/goose")
+    );
+    assert_eq!(
+        config_dir(env_of(&[
+            ("GOOSE_PATH_ROOT", "rel"),
+            ("XDG_CONFIG_HOME", "also-rel"),
+            ("HOME", "/h"),
+        ]))
+        .unwrap(),
+        PathBuf::from("/h/.config/goose")
+    );
+    assert!(config_dir(env_of(&[])).is_err());
+}
+
+#[test]
+fn destination_is_under_custom_providers() {
+    let dest = provider_destination(Path::new("/g/config"));
+    assert_eq!(
+        dest,
+        PathBuf::from("/g/config/custom_providers/custom_fields_gateway.json")
+    );
+}
+
+#[test]
+fn provider_json_rewrites_command_with_serde() {
+    let bin = Path::new("/tmp/fi token/\"q\"|pipe&and\\slash/fi-token");
+    let (body, base_url) = build_provider_json(PROVIDER_TEMPLATE, bin).unwrap();
+    assert!(base_url.starts_with("https://"), "{base_url}");
+    let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["auth"]["command"], bin.to_str().unwrap());
+    assert_ne!(value["auth"]["command"], "fi-token");
+}
+
+#[test]
+fn atomic_write_is_mode_0600_and_replaces_existing() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir
+        .path()
+        .join("custom_providers")
+        .join("custom_fields_gateway.json");
+    write_provider_file(&dest, "{\"v\":1}\n").unwrap();
+    assert_eq!(mode_of(&dest), 0o600);
+    write_provider_file(&dest, "{\"v\":2}\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "{\"v\":2}\n");
+    assert_eq!(mode_of(&dest), 0o600);
+    let leftovers: Vec<_> = std::fs::read_dir(dest.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn install_writes_provider_after_preflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = install_ok(dir.path(), None);
+    assert!(dest.is_file());
+    assert_eq!(mode_of(&dest), 0o600);
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+    assert_eq!(value["auth"]["command"], BIN);
+    assert_eq!(value["base_url"], "https://ai.fieldsintelligence.com/v1");
+    let models = value["models"].as_array().unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["name"], "fields-core");
+    assert_eq!(models[0]["context_limit"], 262144);
+    assert_eq!(models[1]["name"], "fields-aux");
+    assert_eq!(models[1]["context_limit"], 262144);
+}
+
+#[test]
+fn bin_override_is_written_into_auth_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let override_bin = Path::new("/custom/path/fi-token");
+    let dest = install_ok(dir.path(), Some(override_bin));
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+    assert_eq!(value["auth"]["command"], override_bin.to_str().unwrap());
+}
+
+#[test]
+fn preflight_failure_does_not_write_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let goose_root = dir.path().join("goose-root");
+    let dest = provider_destination(&goose_root.join("config"));
+    let resolver = FixedResolver::new(PRIVATE);
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let err = install(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            ("GOOSE_PATH_ROOT", goose_root.to_str().unwrap()),
+        ]),
+        None,
+        Path::new(BIN),
+        &resolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(err.contains("private or mesh"), "{err}");
+    assert!(!dest.exists(), "preflight failure wrote {}", dest.display());
+    assert!(out.is_empty());
+}
+
+#[test]
+fn non_https_base_url_is_rejected_before_preflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let goose_root = dir.path().join("goose-root");
+    let dest = provider_destination(&goose_root.join("config"));
+    let template = PROVIDER_TEMPLATE.replace(
+        "https://ai.fieldsintelligence.com/v1",
+        "http://ai.fieldsintelligence.com/v1",
+    );
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let err = install_from_template(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            ("GOOSE_PATH_ROOT", goose_root.to_str().unwrap()),
+        ]),
+        None,
+        Path::new(BIN),
+        &template,
+        &PanicResolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(err.contains("https://"), "{err}");
+    assert!(!dest.exists());
+}
+
+fn bin_cmd(args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-token"));
+    cmd.args(args).env_clear();
+    cmd
+}
+
+#[test]
+fn cli_goose_install_and_bin_are_accepted_flags() {
+    let help = bin_cmd(&["help"]).output().unwrap();
+    assert!(help.status.success());
+    let usage = String::from_utf8(help.stderr).unwrap();
+    assert!(usage.contains("goose install"), "{usage}");
+    assert!(usage.contains("--bin PATH"), "{usage}");
+}
+
+#[test]
+fn cli_invalid_goose_flags_exit_2() {
+    for args in [
+        vec!["goose"],
+        vec!["goose", "install", "--bin"],
+        vec!["goose", "install", "--unknown"],
+        vec!["goose", "install", "--bin", "/abs/fi-token", "extra"],
+        vec!["goose", "uninstall"],
+        vec!["goose", "install", "-b", "/abs/fi-token"],
+    ] {
+        let out = bin_cmd(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("usage: fi-token"), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn cli_relative_bin_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = bin_cmd(&["goose", "install", "--bin", "relative/fi-token"])
+        .env("HOME", dir.path())
+        .env("GOOSE_PATH_ROOT", dir.path().join("goose-root"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("absolute"), "{err}");
+    let dest = dir
+        .path()
+        .join("goose-root/config/custom_providers/custom_fields_gateway.json");
+    assert!(!dest.exists());
+}
+
+#[test]
+fn cli_preflight_failure_does_not_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let goose_root = dir.path().join("goose-root");
+    let dest = goose_root.join("config/custom_providers/custom_fields_gateway.json");
+    let out = bin_cmd(&["goose", "install"])
+        .env("HOME", dir.path())
+        .env("GOOSE_PATH_ROOT", &goose_root)
+        .env(
+            "FIELDS_OIDC_ISSUER",
+            "https://192.168.1.1/application/o/fi-token/",
+        )
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_ne!(out.status.code(), Some(2));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("private or mesh"), "{err}");
+    assert!(!dest.exists());
+}
+
+#[test]
+fn cli_missing_home_fails_clearly() {
+    let out = bin_cmd(&["goose", "install"]).output().unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("HOME"), "{err}");
+}

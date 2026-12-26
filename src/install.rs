@@ -1,0 +1,119 @@
+//! Shared helpers for harness install commands.
+//!
+//! `goose install` and `grok install` both resolve an absolute
+//! `fi-token` path, require an `https://` model `base_url`, run the same
+//! preflight checks, and write a mode `0600` file atomically.
+
+use crate::config::{self, OidcConfig};
+use crate::preflight::{self, Connector, Resolver};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Absolute path written into a harness auth command.
+///
+/// `--bin` wins when present. Otherwise `current_exe` is used. Both must be
+/// absolute so the harness can run the command without a shell or `PATH`
+/// lookup.
+pub fn resolve_bin(bin_override: Option<&Path>, current_exe: &Path) -> Result<PathBuf, String> {
+    let (path, label) = match bin_override {
+        Some(path) => (path, "--bin"),
+        None => (current_exe, "fi-token binary"),
+    };
+    if path.as_os_str().is_empty() {
+        return Err(format!("{label} path is empty"));
+    }
+    if !path.is_absolute() {
+        return Err(format!("{label} path must be absolute: {}", path.display()));
+    }
+    if path.to_str().is_none() {
+        return Err(format!("{label} path is not valid UTF-8"));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// `base_url` must start with `https://` before any preflight runs.
+pub fn require_https_base_url(what: &str, base_url: &str) -> Result<(), String> {
+    if base_url.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(format!("{what} must start with https://, got {base_url}"))
+    }
+}
+
+/// Configured issuer, then the model `base_url`, through [`preflight::run`].
+pub fn run_install_preflight(
+    issuer: &str,
+    base_url: &str,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    preflight::run(&[issuer], resolver, connector, err)?;
+    preflight::run(&[base_url], resolver, connector, err)
+}
+
+pub(crate) fn load_install_config(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<OidcConfig, String> {
+    let path = config::default_config_path(&env);
+    config::load(env, path.as_deref())
+}
+
+/// Write `body` to `path` atomically. On Unix the file is mode `0600`.
+/// Creates the parent directory (and missing ancestors) mode `0700` when
+/// needed. Existing directories are not chmodded.
+pub fn write_atomic_private(path: &Path, body: &str, tmp_stem: &str) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        write_atomic_private_unix(path, body, tmp_stem)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, body, tmp_stem);
+        Err("fi-token supports Linux and macOS only".into())
+    }
+}
+
+#[cfg(unix)]
+fn write_atomic_private_unix(path: &Path, body: &str, tmp_stem: &str) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| "install path has no parent directory".to_string())?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+
+    let tmp = dir.join(format!(".{tmp_stem}.{}.tmp", random_suffix()?));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)
+            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        file.write_all(body.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        file.sync_all()
+            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, path)
+            .map_err(|e| format!("cannot install {}: {e}", path.display()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+#[cfg(unix)]
+fn random_suffix() -> Result<String, String> {
+    let mut suffix = [0u8; 8];
+    getrandom::fill(&mut suffix).map_err(|e| e.to_string())?;
+    Ok(suffix.iter().map(|b| format!("{b:02x}")).collect())
+}
