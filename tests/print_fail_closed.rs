@@ -5,6 +5,7 @@
 use fi_token::cache::*;
 use fi_token::EXPIRY_MARGIN_SECS;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -15,6 +16,7 @@ const NOW: u64 = 2_000_000_000;
 fn private_file(dir: &Path, contents: &str) -> PathBuf {
     let p = dir.join("token.json");
     fs::write(&p, contents).unwrap();
+    #[cfg(unix)]
     fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
     p
 }
@@ -95,6 +97,7 @@ fn unusable_token_values_fail() {
     assert_eq!(read_valid_token(&p, NOW, 60), Err(PrintError::InvalidToken));
 }
 
+#[cfg(unix)]
 #[test]
 fn loose_permissions_fail() {
     let d = tempfile::tempdir().unwrap();
@@ -109,6 +112,7 @@ fn loose_permissions_fail() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn owner_only_read_is_accepted() {
     let d = tempfile::tempdir().unwrap();
@@ -120,13 +124,16 @@ fn owner_only_read_is_accepted() {
 #[test]
 fn symlink_and_directory_fail() {
     let d = tempfile::tempdir().unwrap();
-    let real = private_file(d.path(), &cache_json(TOKEN, NOW + 3600));
-    let link = d.path().join("link.json");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    assert_eq!(
-        read_valid_token(&link, NOW, 60),
-        Err(PrintError::NotRegularFile)
-    );
+    #[cfg(unix)]
+    {
+        let real = private_file(d.path(), &cache_json(TOKEN, NOW + 3600));
+        let link = d.path().join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(
+            read_valid_token(&link, NOW, 60),
+            Err(PrintError::NotRegularFile)
+        );
+    }
     let sub = d.path().join("dir.json");
     fs::create_dir(&sub).unwrap();
     assert_eq!(
@@ -175,17 +182,21 @@ fn write_cache_is_private_and_round_trips() {
         id_token: None,
     };
     write_cache(&p, &t).unwrap();
-    let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600);
-    let dmode = fs::metadata(p.parent().unwrap())
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
-    assert_eq!(dmode, 0o700);
+    #[cfg(unix)]
+    {
+        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let dmode = fs::metadata(p.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dmode, 0o700);
+    }
     assert_eq!(read_valid_token(&p, NOW, 60), Ok(TOKEN.to_string()));
 }
 
+#[cfg(unix)]
 #[test]
 fn write_cache_replaces_a_loose_file_with_a_private_one() {
     let d = tempfile::tempdir().unwrap();
@@ -206,20 +217,25 @@ fn write_cache_replaces_a_loose_file_with_a_private_one() {
 
 #[test]
 fn cache_path_resolution() {
-    let env = |vars: &'static [(&'static str, &'static str)]| {
-        move |k: &str| {
-            vars.iter()
-                .find(|(n, _)| *n == k)
-                .map(|(_, v)| v.to_string())
-        }
+    let env = |vars: &[(&str, &str)]| {
+        let pairs: Vec<(String, String)> = vars
+            .iter()
+            .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+            .collect();
+        move |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
     };
+    #[cfg(windows)]
+    let (cache_abs, xdg_abs, home_abs) = (r"C:\x\t.json", r"C:\c", r"C:\h");
+    #[cfg(not(windows))]
+    let (cache_abs, xdg_abs, home_abs) = ("/x/t.json", "/c", "/h");
+
     assert_eq!(
-        default_cache_path(env(&[("FI_TOKEN_CACHE", "/x/t.json"), ("HOME", "/h")])),
-        Ok(PathBuf::from("/x/t.json"))
+        default_cache_path(env(&[("FI_TOKEN_CACHE", cache_abs), ("HOME", home_abs)])),
+        Ok(PathBuf::from(cache_abs))
     );
     assert_eq!(
-        default_cache_path(env(&[("XDG_CACHE_HOME", "/c"), ("HOME", "/h")])),
-        Ok(PathBuf::from("/c/fi-token/token.json"))
+        default_cache_path(env(&[("XDG_CACHE_HOME", xdg_abs), ("HOME", home_abs)])),
+        Ok(PathBuf::from(xdg_abs).join("fi-token").join("token.json"))
     );
     // A relative FI_TOKEN_CACHE is an error. A relative XDG_CACHE_HOME
     // is ignored, as the XDG spec requires.
@@ -227,14 +243,36 @@ fn cache_path_resolution() {
         default_cache_path(env(&[
             ("FI_TOKEN_CACHE", "rel.json"),
             ("XDG_CACHE_HOME", "rel"),
-            ("HOME", "/h")
+            ("HOME", home_abs)
         ])),
         Err(CachePathError::NotAbsolute)
     ));
     assert_eq!(
-        default_cache_path(env(&[("XDG_CACHE_HOME", "rel"), ("HOME", "/h")])),
-        Ok(PathBuf::from("/h/.cache/fi-token/token.json"))
+        default_cache_path(env(&[("XDG_CACHE_HOME", "rel"), ("HOME", home_abs)])),
+        Ok(PathBuf::from(home_abs)
+            .join(".cache")
+            .join("fi-token")
+            .join("token.json"))
     );
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            default_cache_path(env(&[
+                ("LOCALAPPDATA", r"C:\Users\alice\AppData\Local"),
+                ("USERPROFILE", r"C:\Users\alice"),
+            ])),
+            Ok(PathBuf::from(r"C:\Users\alice\AppData\Local")
+                .join("fi-token")
+                .join("token.json"))
+        );
+        assert_eq!(
+            default_cache_path(env(&[("USERPROFILE", r"C:\Users\alice")])),
+            Ok(PathBuf::from(r"C:\Users\alice")
+                .join(".cache")
+                .join("fi-token")
+                .join("token.json"))
+        );
+    }
     assert!(matches!(
         default_cache_path(env(&[])),
         Err(CachePathError::NoHome)
@@ -359,6 +397,7 @@ fn bin_print_fails_closed_malformed() {
     assert_fails_closed(&run_print(&p));
 }
 
+#[cfg(unix)]
 #[test]
 fn bin_print_fails_closed_loose_permissions() {
     let d = tempfile::tempdir().unwrap();

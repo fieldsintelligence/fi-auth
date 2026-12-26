@@ -157,13 +157,26 @@ impl CachePathError {
     }
 }
 
+#[cfg(windows)]
+fn platform_cache_base(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("LOCALAPPDATA"))
+        .or_else(|| absolute(env("USERPROFILE")).map(|h| h.join(".cache")))
+        .or_else(|| absolute(env("HOME")).map(|h| h.join(".cache")))
+}
+
+#[cfg(not(windows))]
+fn platform_cache_base(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("HOME")).map(|h| h.join(".cache"))
+}
+
 /// Cache path.
 ///
 /// `$FI_TOKEN_CACHE`, when set (including empty), must be absolute. A
 /// relative or empty value is [`CachePathError::NotAbsolute`] and does not
 /// fall back. `$XDG_CACHE_HOME` follows the XDG spec: a relative value is
-/// ignored. Otherwise `$HOME/.cache/fi-token/token.json` when `HOME`
-/// is absolute.
+/// ignored. On Windows, falls back to `%LOCALAPPDATA%\fi-token\token.json`,
+/// then `%USERPROFILE%\.cache\fi-token\token.json`. Otherwise
+/// `$HOME/.cache/fi-token/token.json` when `HOME` is absolute.
 pub fn default_cache_path(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, CachePathError> {
     if let Some(value) = env(ENV_CACHE) {
         let path = PathBuf::from(&value);
@@ -173,7 +186,7 @@ pub fn default_cache_path(env: impl Fn(&str) -> Option<String>) -> Result<PathBu
         return Err(CachePathError::NotAbsolute);
     }
     let base = absolute(env("XDG_CACHE_HOME"))
-        .or_else(|| absolute(env("HOME")).map(|h| h.join(".cache")))
+        .or_else(|| platform_cache_base(&env))
         .ok_or(CachePathError::NoHome)?;
     Ok(base.join("fi-token").join("token.json"))
 }
@@ -194,17 +207,69 @@ pub fn check_cache_path(path: &Path) -> Result<(), String> {
     {
         check_cache_path_unix(path)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        check_cache_path_windows(path)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
-        Err("fi-token: cache path checks require Linux or macOS".into())
+        Err("fi-token: cache path checks require Linux, macOS, or Windows".into())
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn parse_valid_token(raw: &str, now: u64, margin: u64) -> Result<String, PrintError> {
+    let cached: CachedToken = serde_json::from_str(raw).map_err(|_| PrintError::Malformed)?;
+    if !is_valid_token(&cached.access_token) {
+        return Err(PrintError::InvalidToken);
+    }
+    if cached.expires_at <= now.saturating_add(margin) {
+        return Err(PrintError::Expired);
+    }
+    Ok(cached.access_token)
+}
+
+#[cfg(any(unix, windows))]
+fn parse_stored_tokens(raw: &str) -> StoredTokens {
+    let Ok(cached) = serde_json::from_str::<CachedToken>(raw) else {
+        return StoredTokens::default();
+    };
+    StoredTokens {
+        access_token: usable(cached.access_token),
+        id_token: cached.id_token.and_then(usable),
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn usable(token: String) -> Option<String> {
+    if is_valid_token(&token) {
+        Some(token)
+    } else {
+        None
     }
 }
 
 /// Returns the token if the cache file is a private regular file holding a
 /// valid token that expires more than `margin` seconds after `now`.
-#[cfg(unix)]
 pub fn read_valid_token(path: &Path, now: u64, margin: u64) -> Result<String, PrintError> {
+    #[cfg(unix)]
+    {
+        read_valid_token_unix(path, now, margin)
+    }
+    #[cfg(windows)]
+    {
+        read_valid_token_windows(path, now, margin)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, now, margin);
+        Err(PrintError::Unreadable)
+    }
+}
+
+#[cfg(unix)]
+fn read_valid_token_unix(path: &Path, now: u64, margin: u64) -> Result<String, PrintError> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
@@ -237,29 +302,33 @@ pub fn read_valid_token(path: &Path, now: u64, margin: u64) -> Result<String, Pr
     file.take(MAX_CACHE_BYTES)
         .read_to_string(&mut raw)
         .map_err(|_| PrintError::Unreadable)?;
-    let cached: CachedToken = serde_json::from_str(&raw).map_err(|_| PrintError::Malformed)?;
-    if !is_valid_token(&cached.access_token) {
-        return Err(PrintError::InvalidToken);
-    }
-    if cached.expires_at <= now.saturating_add(margin) {
-        return Err(PrintError::Expired);
-    }
-    Ok(cached.access_token)
-}
-
-#[cfg(not(unix))]
-pub fn read_valid_token(_path: &Path, _now: u64, _margin: u64) -> Result<String, PrintError> {
-    // File permission checks are Unix-only; fail closed elsewhere.
-    Err(PrintError::Unreadable)
+    parse_valid_token(&raw, now, margin)
 }
 
 /// Reads tokens logout may send to the issuer.
 ///
 /// Missing, unreadable, or malformed files yield empty material. Expiry and
 /// mode are ignored: logout is about to delete the file, and an expired
-/// token still has to be revoked. A symlink is not followed. Nothing is logged.
-#[cfg(unix)]
+/// token still has to be revoked. A symlink or reparse point is not
+/// followed. Nothing is logged.
 pub fn read_stored_tokens(path: &Path) -> StoredTokens {
+    #[cfg(unix)]
+    {
+        read_stored_tokens_unix(path)
+    }
+    #[cfg(windows)]
+    {
+        read_stored_tokens_windows(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        StoredTokens::default()
+    }
+}
+
+#[cfg(unix)]
+fn read_stored_tokens_unix(path: &Path) -> StoredTokens {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -281,27 +350,7 @@ pub fn read_stored_tokens(path: &Path) -> StoredTokens {
     if file.take(MAX_CACHE_BYTES).read_to_string(&mut raw).is_err() {
         return StoredTokens::default();
     }
-    let Ok(cached) = serde_json::from_str::<CachedToken>(&raw) else {
-        return StoredTokens::default();
-    };
-    StoredTokens {
-        access_token: usable(cached.access_token),
-        id_token: cached.id_token.and_then(usable),
-    }
-}
-
-#[cfg(not(unix))]
-pub fn read_stored_tokens(_path: &Path) -> StoredTokens {
-    StoredTokens::default()
-}
-
-#[cfg(unix)]
-fn usable(token: String) -> Option<String> {
-    if is_valid_token(&token) {
-        Some(token)
-    } else {
-        None
-    }
+    parse_stored_tokens(&raw)
 }
 
 /// Writes the cache atomically. Directories this call creates are mode 0700.
@@ -644,9 +693,213 @@ fn open_new_private(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+#[cfg(windows)]
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+}
+
+#[cfg(windows)]
+fn read_valid_token_windows(path: &Path, now: u64, margin: u64) -> Result<String, PrintError> {
+    use std::io::Read;
+
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(PrintError::Missing),
+        Err(_) => return Err(PrintError::Unreadable),
+    };
+    if is_reparse_point(&meta) || !meta.file_type().is_file() {
+        return Err(PrintError::NotRegularFile);
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .open(path)
+        .map_err(|_| PrintError::Unreadable)?;
+    let fmeta = file.metadata().map_err(|_| PrintError::Unreadable)?;
+    if is_reparse_point(&fmeta) || !fmeta.file_type().is_file() {
+        return Err(PrintError::NotRegularFile);
+    }
+    let mut raw = String::new();
+    file.take(MAX_CACHE_BYTES)
+        .read_to_string(&mut raw)
+        .map_err(|_| PrintError::Unreadable)?;
+    parse_valid_token(&raw, now, margin)
+}
+
+#[cfg(windows)]
+fn read_stored_tokens_windows(path: &Path) -> StoredTokens {
+    use std::io::Read;
+
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return StoredTokens::default();
+    };
+    if is_reparse_point(&meta) || !meta.file_type().is_file() {
+        return StoredTokens::default();
+    }
+    let Ok(file) = std::fs::OpenOptions::new().read(true).open(path) else {
+        return StoredTokens::default();
+    };
+    let Ok(fmeta) = file.metadata() else {
+        return StoredTokens::default();
+    };
+    if is_reparse_point(&fmeta) || !fmeta.file_type().is_file() {
+        return StoredTokens::default();
+    }
+    let mut raw = String::new();
+    if file.take(MAX_CACHE_BYTES).read_to_string(&mut raw).is_err() {
+        return StoredTokens::default();
+    }
+    parse_stored_tokens(&raw)
+}
+
+#[cfg(windows)]
+fn prepare_cache_parent_windows(dir: &Path) -> Result<(), String> {
+    use std::path::Component;
+
+    let mut cur = dir.to_path_buf();
+    let existing = loop {
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if is_reparse_point(&meta) {
+                    return Err(format!("parent {} is a reparse point", cur.display()));
+                }
+                if !meta.is_dir() {
+                    return Err(format!("parent {} is not a directory", cur.display()));
+                }
+                break cur;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if !cur.pop() || cur.as_os_str().is_empty() {
+                    return Err(format!("cannot create parent {}: {err}", dir.display()));
+                }
+            }
+            Err(err) => return Err(format!("cannot create parent {}: {err}", cur.display())),
+        }
+    };
+
+    // Check every directory component along the existing ancestor path for
+    // reparse points (symlinks or directory junctions).
+    let mut acc = PathBuf::new();
+    for part in existing.components() {
+        acc.push(part);
+        if matches!(part, Component::Normal(_)) {
+            let meta = std::fs::symlink_metadata(&acc)
+                .map_err(|err| format!("cannot inspect ancestor {}: {err}", acc.display()))?;
+            if is_reparse_point(&meta) {
+                return Err(format!("ancestor {} is a reparse point", acc.display()));
+            }
+            if !meta.is_dir() {
+                return Err(format!("ancestor {} is not a directory", acc.display()));
+            }
+        }
+    }
+
+    if existing == dir {
+        return Ok(());
+    }
+    let missing = dir
+        .strip_prefix(&existing)
+        .map_err(|_| "cache directory is not under its existing ancestor".to_string())?;
+    let mut at = existing;
+    for component in missing.components() {
+        at.push(component);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if is_reparse_point(&meta) => {
+                return Err(format!("parent {} is a reparse point", at.display()));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(format!("parent {} is not a directory", at.display()));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(&at)
+                    .map_err(|err| format!("cannot create parent {}: {err}", at.display()))?;
+            }
+            Err(err) => return Err(format!("cannot create parent {}: {err}", at.display())),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn check_cache_path_windows(path: &Path) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if is_reparse_point(&meta) {
+            return Err(format!(
+                "fi-token: cache path {}: is a reparse point",
+                path.display()
+            ));
+        } else if meta.is_dir() {
+            return Err(format!(
+                "fi-token: cache path {}: is a directory",
+                path.display()
+            ));
+        } else if !meta.is_file() {
+            return Err(format!(
+                "fi-token: cache path {}: is not a regular file",
+                path.display()
+            ));
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| {
+            format!(
+                "fi-token: cache path {}: has no parent directory",
+                path.display()
+            )
+        })?;
+    prepare_cache_parent_windows(parent)
+        .map_err(|err| format!("fi-token: cache path {}: {err}", path.display()))?;
+    tempfile::Builder::new()
+        .prefix(".token.")
+        .suffix(".probe")
+        .tempfile_in(parent)
+        .map(drop)
+        .map_err(|err| {
+            format!(
+                "fi-token: cache path {}: cannot create a private file in {}: {err}",
+                path.display(),
+                parent.display()
+            )
+        })
+}
+
+/// Writes the cache atomically on Windows using `NamedTempFile::persist`,
+/// rejecting reparse points on ancestor directories and the cache path.
+#[cfg(windows)]
+pub fn write_cache(path: &Path, token: &CachedToken) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| std::io::Error::other("cache path has no parent directory"))?;
+    prepare_cache_parent_windows(dir).map_err(std::io::Error::other)?;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if is_reparse_point(&meta) {
+            return Err(std::io::Error::other("cache path is a reparse point"));
+        }
+    }
+
+    let body = serde_json::to_vec(token).map_err(std::io::Error::other)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".token.")
+        .suffix(".tmp")
+        .tempfile_in(dir)?;
+    tmp.write_all(&body)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn write_cache(_path: &Path, _token: &CachedToken) -> std::io::Result<()> {
     Err(std::io::Error::other(
-        "fi-token supports Linux and macOS only",
+        "fi-token supports Linux, macOS, and Windows only",
     ))
 }

@@ -7,6 +7,7 @@ use fi_token::config::OidcConfig;
 use fi_token::login::BrowserOpener;
 use fi_token::logout::{logout_command, run_logout, BROWSER_SIGNOUT_NOTE, REVOKE_INCOMPLETE};
 use fi_token::store::{keychain_account, MemoryStore, KEYCHAIN_SERVICE};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -94,6 +95,7 @@ fn cache_file(dir: &Path, id_token: bool) -> std::path::PathBuf {
         serde_json::json!({"access_token": AT, "expires_at": 1})
     };
     std::fs::write(&p, body.to_string()).unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
     p
 }

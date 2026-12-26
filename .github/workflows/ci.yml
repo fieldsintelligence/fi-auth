@@ -145,9 +145,50 @@ jobs:
             exit 1
           fi
 
+  check-windows:
+    needs: changes
+    if: needs.changes.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          components: clippy
+          build-warnings: warn
+          cache: true
+          cache-workspaces: |
+            . -> target
+          cache-shared-key: fi-token-windows
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test against Windows Credential Manager
+        shell: pwsh
+        env:
+          FIELDS_REAL_KEYRING: "1"
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP "fi-token-windows-test.log"
+          cargo test --locked -- --nocapture 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          if (-not (Select-String -Path $log -SimpleMatch -Quiet "fi-token: real keyring round-trip stored, read, and deleted")) {
+            Write-Error "real keyring test did not run on Windows"
+            exit 1
+          }
+
   ci:
     name: ci
-    needs: [changes, check]
+    needs: [changes, check, check-windows]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -156,22 +197,33 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CHECK_RESULT: ${{ needs.check.result }}
+          CHECK_WINDOWS_RESULT: ${{ needs.check-windows.result }}
           IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
         run: |
           set -euo pipefail
-          printf 'changes=%s check=%s draft=%s\n' "$CHANGES_RESULT" "$CHECK_RESULT" "$IS_DRAFT"
-          pass=no
+          printf 'changes=%s check=%s check-windows=%s draft=%s\n' "$CHANGES_RESULT" "$CHECK_RESULT" "$CHECK_WINDOWS_RESULT" "$IS_DRAFT"
           if [ "$CHANGES_RESULT" != success ]; then
             printf '::error::ci: changes was %s (skipped, failed, or cancelled must fail the aggregator)\n' "$CHANGES_RESULT"
             exit 1
           fi
+          pass_linux=no
           if [ "$CHECK_RESULT" = success ]; then
-            pass=yes
+            pass_linux=yes
           elif [ "$CHECK_RESULT" = skipped ] && [ "$IS_DRAFT" = true ]; then
-            pass=yes
+            pass_linux=yes
           fi
-          if [ "$pass" != yes ]; then
+          if [ "$pass_linux" != yes ]; then
             printf '::error::ci: check was %s\n' "$CHECK_RESULT"
+            exit 1
+          fi
+          pass_windows=no
+          if [ "$CHECK_WINDOWS_RESULT" = success ]; then
+            pass_windows=yes
+          elif [ "$CHECK_WINDOWS_RESULT" = skipped ] && [ "$IS_DRAFT" = true ]; then
+            pass_windows=yes
+          fi
+          if [ "$pass_windows" != yes ]; then
+            printf '::error::ci: check-windows was %s\n' "$CHECK_WINDOWS_RESULT"
             exit 1
           fi
           printf 'ci: pass\n'

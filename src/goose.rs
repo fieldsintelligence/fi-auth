@@ -25,15 +25,30 @@ fn absolute(v: Option<String>) -> Option<PathBuf> {
     v.map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
+#[cfg(windows)]
+fn platform_goose_config_dir(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("APPDATA"))
+        .map(|d| d.join("Block").join("goose").join("config"))
+        .or_else(|| absolute(env("USERPROFILE")).map(|h| h.join(".config").join("goose")))
+        .or_else(|| absolute(env("HOME")).map(|h| h.join(".config").join("goose")))
+}
+
+#[cfg(not(windows))]
+fn platform_goose_config_dir(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("HOME")).map(|h| h.join(".config").join("goose"))
+}
+
 /// Goose config directory.
 ///
 /// Same precedence as Goose's `Paths::config_dir()`:
 /// 1. `$GOOSE_PATH_ROOT/config` when `GOOSE_PATH_ROOT` is absolute
 /// 2. `$XDG_CONFIG_HOME/goose` when `XDG_CONFIG_HOME` is absolute
-/// 3. `$HOME/.config/goose` when `HOME` is absolute
+/// 3. On Windows, `%APPDATA%\Block\goose\config` when `APPDATA` is absolute,
+///    else `%USERPROFILE%\.config\goose`
+/// 4. `$HOME/.config/goose` when `HOME` is absolute
 ///
-/// A relative or empty value is ignored. Missing or relative `HOME` is an
-/// error when the first two variables do not supply an absolute path.
+/// A relative or empty value is ignored. Missing or relative home/config
+/// variables return an error when no override supplies an absolute path.
 pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
     if let Some(root) = absolute(env("GOOSE_PATH_ROOT")) {
         return Ok(root.join("config"));
@@ -41,8 +56,8 @@ pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, Strin
     if let Some(xdg) = absolute(env("XDG_CONFIG_HOME")) {
         return Ok(xdg.join("goose"));
     }
-    match absolute(env("HOME")) {
-        Some(home) => Ok(home.join(".config").join("goose")),
+    match platform_goose_config_dir(&env) {
+        Some(dir) => Ok(dir),
         None => Err(
             "cannot locate the Goose config directory (set HOME, or GOOSE_PATH_ROOT or XDG_CONFIG_HOME, to an absolute path)"
                 .into(),
@@ -184,40 +199,70 @@ mod tests {
         move |k| map.get(k).cloned()
     }
 
+    fn abs(rel: &str) -> String {
+        #[cfg(windows)]
+        {
+            format!("C:\\{}", rel.trim_start_matches('/').replace('/', "\\"))
+        }
+        #[cfg(not(windows))]
+        {
+            format!("/{}", rel.trim_start_matches('/'))
+        }
+    }
+
     #[test]
     fn goose_path_root_wins_when_absolute() {
+        let root = abs("goose-root");
+        let xdg = abs("xdg");
+        let home = abs("home/u");
         let dir = config_dir(env_of(&[
-            ("GOOSE_PATH_ROOT", "/goose-root"),
-            ("XDG_CONFIG_HOME", "/xdg"),
-            ("HOME", "/home/u"),
+            ("GOOSE_PATH_ROOT", &root),
+            ("XDG_CONFIG_HOME", &xdg),
+            ("HOME", &home),
         ]))
         .unwrap();
-        assert_eq!(dir, PathBuf::from("/goose-root/config"));
+        assert_eq!(dir, PathBuf::from(&root).join("config"));
     }
 
     #[test]
     fn xdg_config_home_used_when_goose_root_missing_or_relative() {
-        let from_xdg =
-            config_dir(env_of(&[("XDG_CONFIG_HOME", "/xdg"), ("HOME", "/home/u")])).unwrap();
-        assert_eq!(from_xdg, PathBuf::from("/xdg/goose"));
+        let xdg = abs("xdg");
+        let home = abs("home/u");
+        let from_xdg = config_dir(env_of(&[("XDG_CONFIG_HOME", &xdg), ("HOME", &home)])).unwrap();
+        assert_eq!(from_xdg, PathBuf::from(&xdg).join("goose"));
 
         let relative_root = config_dir(env_of(&[
             ("GOOSE_PATH_ROOT", "relative-root"),
-            ("XDG_CONFIG_HOME", "/xdg"),
-            ("HOME", "/home/u"),
+            ("XDG_CONFIG_HOME", &xdg),
+            ("HOME", &home),
         ]))
         .unwrap();
-        assert_eq!(relative_root, PathBuf::from("/xdg/goose"));
+        assert_eq!(relative_root, PathBuf::from(&xdg).join("goose"));
     }
 
     #[test]
     fn home_fallback_and_relative_xdg_ignored() {
-        let dir = config_dir(env_of(&[
-            ("XDG_CONFIG_HOME", "rel-xdg"),
-            ("HOME", "/home/u"),
-        ]))
-        .unwrap();
-        assert_eq!(dir, PathBuf::from("/home/u/.config/goose"));
+        let home = abs("home/u");
+        let dir = config_dir(env_of(&[("XDG_CONFIG_HOME", "rel-xdg"), ("HOME", &home)])).unwrap();
+        assert_eq!(dir, PathBuf::from(&home).join(".config").join("goose"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_appdata_and_userprofile_fallbacks() {
+        let appdata = r"C:\Users\alice\AppData\Roaming";
+        let profile = r"C:\Users\alice";
+        assert_eq!(
+            config_dir(env_of(&[("APPDATA", appdata), ("USERPROFILE", profile)])).unwrap(),
+            PathBuf::from(appdata)
+                .join("Block")
+                .join("goose")
+                .join("config")
+        );
+        assert_eq!(
+            config_dir(env_of(&[("USERPROFILE", profile)])).unwrap(),
+            PathBuf::from(profile).join(".config").join("goose")
+        );
     }
 
     #[test]
@@ -232,8 +277,9 @@ mod tests {
 
     #[test]
     fn absolute_goose_root_does_not_need_home() {
-        let dir = config_dir(env_of(&[("GOOSE_PATH_ROOT", "/goose-root")])).unwrap();
-        assert_eq!(dir, PathBuf::from("/goose-root/config"));
+        let root = abs("goose-root");
+        let dir = config_dir(env_of(&[("GOOSE_PATH_ROOT", &root)])).unwrap();
+        assert_eq!(dir, PathBuf::from(&root).join("config"));
     }
 
     #[test]
@@ -268,11 +314,13 @@ mod tests {
 
     #[test]
     fn resolve_bin_requires_absolute_paths() {
-        let exe = Path::new("/usr/local/bin/fi-token");
+        let exe_s = abs("usr/local/bin/fi-token");
+        let opt_s = abs("opt/fi-token");
+        let exe = Path::new(&exe_s);
         assert_eq!(resolve_bin(None, exe).unwrap(), exe);
         assert_eq!(
-            resolve_bin(Some(Path::new("/opt/fi-token")), exe).unwrap(),
-            PathBuf::from("/opt/fi-token")
+            resolve_bin(Some(Path::new(&opt_s)), exe).unwrap(),
+            PathBuf::from(&opt_s)
         );
         let rel = resolve_bin(Some(Path::new("fi-token")), exe).unwrap_err();
         assert!(rel.contains("absolute"), "{rel}");

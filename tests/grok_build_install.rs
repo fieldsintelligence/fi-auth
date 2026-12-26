@@ -10,6 +10,7 @@ use fi_token::grok_build::{
 use fi_token::preflight::{Connector, Resolver};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,6 +19,9 @@ use toml_edit::DocumentMut;
 
 const PUBLIC: &str = "209.97.151.153";
 const PRIVATE: &str = "192.168.1.1";
+#[cfg(windows)]
+const BIN: &str = r"C:\Program Files\fi-token\fi-token.exe";
+#[cfg(not(windows))]
 const BIN: &str = "/opt/fi-token/bin/fi-token";
 
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -54,6 +58,7 @@ impl Connector for NoConnector {
     }
 }
 
+#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
     std::fs::symlink_metadata(path)
         .unwrap()
@@ -160,7 +165,9 @@ fn fresh_install_creates_config_mode_0600_with_default() {
     let (dest, out) = install_ok(&home, None, false);
     assert_eq!(dest, dest_for(&home));
     assert!(dest.is_file());
+    #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
+    #[cfg(unix)]
     assert_eq!(mode_of(dest.parent().unwrap()), 0o700);
     let doc = parse_written(&dest);
     assert_fields_tables(&doc, BIN);
@@ -231,6 +238,7 @@ max_thoughts_width = 120
     assert!(out.contains("--set-default"), "{out}");
     assert!(out.contains("fields-core"), "{out}");
     assert!(out.contains("grok"), "{out}");
+    #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
 }
 
@@ -262,6 +270,7 @@ fn rerunning_install_is_idempotent() {
     install_ok(&home, None, false);
     let second = std::fs::read_to_string(&dest).unwrap();
     assert_eq!(first, second);
+    #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
     let leftovers: Vec<_> = std::fs::read_dir(dest.parent().unwrap())
         .unwrap()

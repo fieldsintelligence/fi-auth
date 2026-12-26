@@ -228,17 +228,58 @@ fn ci_aggregator_fails_when_changes_does_not_succeed() {
     );
 }
 
-/// PASS: every job pins `runs-on: ubuntu-24.04` (not ubuntu-latest).
+/// PASS: Linux jobs pin `runs-on: ubuntu-24.04` and `check-windows` runs on `windows-latest`.
 #[test]
-fn every_job_pins_ubuntu_24_04() {
+fn every_job_pins_its_expected_runner() {
     let wf = the_workflow();
-    for (id, lines) in jobs(&wf) {
-        let runs = job_key(&lines, "runs-on").unwrap_or_default();
-        assert_eq!(
-            runs, "ubuntu-24.04",
-            "PASS needs job `{id}` to pin ubuntu-24.04, got {runs}"
+    let js = jobs(&wf);
+    let _ = job(&js, "check-windows");
+    for (id, lines) in &js {
+        let runs = job_key(lines, "runs-on").unwrap_or_default();
+        if id == "check-windows" {
+            assert_eq!(
+                runs, "windows-latest",
+                "PASS needs job `check-windows` to run on windows-latest, got {runs}"
+            );
+        } else {
+            assert_eq!(
+                runs, "ubuntu-24.04",
+                "PASS needs Linux job `{id}` to pin ubuntu-24.04, got {runs}"
+            );
+        }
+    }
+}
+
+/// PASS: `check-windows` skips drafts, runs clippy + locked tests + real
+/// Credential Manager round-trip, and is required by the `ci` aggregator.
+#[test]
+fn windows_job_is_wired_into_ci() {
+    let wf = the_workflow();
+    let js = jobs(&wf);
+    let win = job(&js, "check-windows");
+    let cond = job_key(win, "if").unwrap_or_default();
+    assert!(
+        cond.contains("github.event.pull_request.draft"),
+        "PASS needs check-windows to skip drafts, got if: {cond}"
+    );
+    let win_body = win.join("\n");
+    for want in [
+        "cargo clippy --all-targets --locked -- -D warnings",
+        "cargo test --locked",
+        "FIELDS_REAL_KEYRING",
+        "fi-token: real keyring round-trip stored, read, and deleted",
+    ] {
+        assert!(
+            win_body.contains(want),
+            "PASS needs `{want}` in check-windows"
         );
     }
+    let ci = job(&js, "ci");
+    let ci_body = ci.join("\n");
+    assert!(
+        ci_body.contains("check-windows") && ci_body.contains("CHECK_WINDOWS_RESULT"),
+        "PASS needs the ci aggregator to require check-windows"
+    );
 }
 
 /// PASS: the workflow runs `cargo fmt --check`, clippy -D warnings, and

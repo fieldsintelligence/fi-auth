@@ -37,9 +37,20 @@ fn absolute(v: Option<String>) -> Option<PathBuf> {
     v.map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
-/// `$HOME/.grok/config.toml`. `HOME` must be set and absolute.
+#[cfg(windows)]
+fn platform_home_dir(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("HOME")).or_else(|| absolute(env("USERPROFILE")))
+}
+
+#[cfg(not(windows))]
+fn platform_home_dir(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("HOME"))
+}
+
+/// `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on
+/// Windows when `HOME` is unset). The resolved home directory must be absolute.
 pub fn config_path(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, String> {
-    match absolute(env("HOME")) {
+    match platform_home_dir(&env) {
         Some(home) => Ok(home.join(".grok").join(CONFIG_FILE)),
         None => Err("cannot locate ~/.grok/config.toml (set HOME to an absolute path)".into()),
     }
@@ -259,11 +270,30 @@ mod tests {
         move |k| map.get(k).cloned()
     }
 
+    fn abs(rel: &str) -> String {
+        #[cfg(windows)]
+        {
+            format!("C:\\{}", rel.trim_start_matches('/').replace('/', "\\"))
+        }
+        #[cfg(not(windows))]
+        {
+            format!("/{}", rel.trim_start_matches('/'))
+        }
+    }
+
     #[test]
     fn config_path_requires_absolute_home() {
+        let home = abs("home/u");
         assert_eq!(
-            config_path(env_of(&[("HOME", "/home/u")])).unwrap(),
-            PathBuf::from("/home/u/.grok/config.toml")
+            config_path(env_of(&[("HOME", &home)])).unwrap(),
+            PathBuf::from(&home).join(".grok").join("config.toml")
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            config_path(env_of(&[("USERPROFILE", r"C:\Users\alice")])).unwrap(),
+            PathBuf::from(r"C:\Users\alice")
+                .join(".grok")
+                .join("config.toml")
         );
         let missing = config_path(env_of(&[])).unwrap_err();
         assert!(missing.contains("HOME"), "{missing}");

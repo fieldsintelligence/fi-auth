@@ -36,15 +36,27 @@ fn absolute(v: Option<String>) -> Option<PathBuf> {
     v.map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
+#[cfg(windows)]
+fn platform_config_base(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("APPDATA"))
+        .or_else(|| absolute(env("USERPROFILE")).map(|h| h.join(".config")))
+        .or_else(|| absolute(env("HOME")).map(|h| h.join(".config")))
+}
+
+#[cfg(not(windows))]
+fn platform_config_base(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    absolute(env("HOME")).map(|h| h.join(".config"))
+}
+
 /// Config path: `$FI_TOKEN_CONFIG` if absolute, else
-/// `$XDG_CONFIG_HOME/fi-token/config.json` if absolute, else
-/// `$HOME/.config/fi-token/config.json`.
+/// `$XDG_CONFIG_HOME/fi-token/config.json` if absolute, else on Windows
+/// `%APPDATA%\fi-token\config.json` (or `%USERPROFILE%\.config\fi-token\config.json`),
+/// else `$HOME/.config/fi-token/config.json`.
 pub fn default_config_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(p) = absolute(env(ENV_CONFIG)) {
         return Some(p);
     }
-    let base = absolute(env("XDG_CONFIG_HOME"))
-        .or_else(|| absolute(env("HOME")).map(|h| h.join(".config")))?;
+    let base = absolute(env("XDG_CONFIG_HOME")).or_else(|| platform_config_base(&env))?;
     Some(base.join("fi-token").join("config.json"))
 }
 

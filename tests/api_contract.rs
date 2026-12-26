@@ -277,7 +277,7 @@ fn bad_cache_path_does_not_probe_the_store() {
     assert!(reqs.is_empty(), "{reqs:?}");
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[test]
 fn real_keyring_probe_does_not_touch_the_client_account() {
     if std::env::var("FIELDS_REAL_KEYRING").as_deref() != Ok("1") {
@@ -319,10 +319,10 @@ impl Drop for RemoveDummy<'_> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct RemoveProbe;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for RemoveProbe {
     fn drop(&mut self) {
         if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, PROBE_ACCOUNT) {

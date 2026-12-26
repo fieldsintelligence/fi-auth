@@ -10,6 +10,7 @@ use fi_token::goose::{
 use fi_token::preflight::{Connector, Resolver};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +18,9 @@ use std::time::Duration;
 
 const PUBLIC: &str = "209.97.151.153";
 const PRIVATE: &str = "192.168.1.1";
+#[cfg(windows)]
+const BIN: &str = r"C:\Program Files\fi-token\fi-token.exe";
+#[cfg(not(windows))]
 const BIN: &str = "/opt/fi-token/bin/fi-token";
 
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -61,6 +65,7 @@ impl Connector for NoConnector {
     }
 }
 
+#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
     std::fs::symlink_metadata(path)
         .unwrap()
@@ -149,9 +154,11 @@ fn atomic_write_is_mode_0600_and_replaces_existing() {
         .join("custom_providers")
         .join("custom_fields_gateway.json");
     write_provider_file(&dest, "{\"v\":1}\n").unwrap();
+    #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
     write_provider_file(&dest, "{\"v\":2}\n").unwrap();
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "{\"v\":2}\n");
+    #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
     let leftovers: Vec<_> = std::fs::read_dir(dest.parent().unwrap())
         .unwrap()
@@ -166,6 +173,7 @@ fn install_writes_provider_after_preflight() {
     let dir = tempfile::tempdir().unwrap();
     let dest = install_ok(dir.path(), None);
     assert!(dest.is_file());
+    #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();

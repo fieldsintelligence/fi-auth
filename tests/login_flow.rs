@@ -11,6 +11,7 @@ use fi_token::login::{
 use fi_token::pkce::challenge_s256;
 use fi_token::store::MemoryStore;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -147,6 +148,7 @@ fn login_saves_access_token_and_id_token_to_file_and_refresh_token_only_to_keych
     let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(v["access_token"], "synthetic-at");
     assert_eq!(v["expires_at"].as_u64(), Some(run.outcome.expires_at));
+    #[cfg(unix)]
     assert_eq!(
         std::fs::metadata(&cache).unwrap().permissions().mode() & 0o777,
         0o600
