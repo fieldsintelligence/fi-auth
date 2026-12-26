@@ -116,18 +116,51 @@ fn url_scheme_rule() {
 
 #[test]
 fn config_path_resolution() {
+    #[cfg(windows)]
+    let (cfg_abs, xdg_abs, home_abs) = (r"C:\etc\x.json", r"C:\xc", r"C:\h");
+    #[cfg(not(windows))]
+    let (cfg_abs, xdg_abs, home_abs) = ("/etc/x.json", "/xc", "/h");
+
     assert_eq!(
-        default_config_path(env(&[(ENV_CONFIG, "/etc/x.json")])),
-        Some(PathBuf::from("/etc/x.json"))
+        default_config_path(env(&[(ENV_CONFIG, cfg_abs)])),
+        Some(PathBuf::from(cfg_abs))
     );
     assert_eq!(
-        default_config_path(env(&[("XDG_CONFIG_HOME", "/xc"), ("HOME", "/h")])),
-        Some(PathBuf::from("/xc/fi-token/config.json"))
+        default_config_path(env(&[("XDG_CONFIG_HOME", xdg_abs), ("HOME", home_abs)])),
+        Some(PathBuf::from(xdg_abs).join("fi-token").join("config.json"))
     );
     assert_eq!(
-        default_config_path(env(&[("HOME", "/h")])),
-        Some(PathBuf::from("/h/.config/fi-token/config.json"))
+        default_config_path(env(&[("HOME", home_abs)])),
+        Some(
+            PathBuf::from(home_abs)
+                .join(".config")
+                .join("fi-token")
+                .join("config.json")
+        )
     );
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            default_config_path(env(&[
+                ("APPDATA", r"C:\Users\alice\AppData\Roaming"),
+                ("USERPROFILE", r"C:\Users\alice"),
+            ])),
+            Some(
+                PathBuf::from(r"C:\Users\alice\AppData\Roaming")
+                    .join("fi-token")
+                    .join("config.json")
+            )
+        );
+        assert_eq!(
+            default_config_path(env(&[("USERPROFILE", r"C:\Users\alice")])),
+            Some(
+                PathBuf::from(r"C:\Users\alice")
+                    .join(".config")
+                    .join("fi-token")
+                    .join("config.json")
+            )
+        );
+    }
 }
 
 #[test]

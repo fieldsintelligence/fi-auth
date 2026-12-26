@@ -22,21 +22,26 @@ const LINE: &str = "fi-token: a refresh token may still be live at the issuer; i
 
 #[test]
 fn relative_or_empty_fi_token_cache_is_an_error_and_xdg_relative_is_ignored() {
+    #[cfg(windows)]
+    let (xdg_abs, home_abs) = (r"C:\c", r"C:\h");
+    #[cfg(not(windows))]
+    let (xdg_abs, home_abs) = ("/c", "/h");
+
     let rel = default_cache_path(|k| match k {
         "FI_TOKEN_CACHE" => Some("rel.json".into()),
-        "XDG_CACHE_HOME" => Some("/c".into()),
-        "HOME" => Some("/h".into()),
+        "XDG_CACHE_HOME" => Some(xdg_abs.into()),
+        "HOME" => Some(home_abs.into()),
         _ => None,
     });
     let empty = default_cache_path(|k| match k {
         "FI_TOKEN_CACHE" => Some(String::new()),
-        "XDG_CACHE_HOME" => Some("/c".into()),
-        "HOME" => Some("/h".into()),
+        "XDG_CACHE_HOME" => Some(xdg_abs.into()),
+        "HOME" => Some(home_abs.into()),
         _ => None,
     });
     let xdg_relative = default_cache_path(|k| match k {
         "XDG_CACHE_HOME" => Some("rel".into()),
-        "HOME" => Some("/h".into()),
+        "HOME" => Some(home_abs.into()),
         _ => None,
     });
     for (label, got) in [("relative", rel), ("empty", empty)] {
@@ -52,7 +57,10 @@ fn relative_or_empty_fi_token_cache_is_an_error_and_xdg_relative_is_ignored() {
     }
     assert_eq!(
         xdg_relative.unwrap(),
-        std::path::PathBuf::from("/h/.cache/fi-token/token.json"),
+        std::path::PathBuf::from(home_abs)
+            .join(".cache")
+            .join("fi-token")
+            .join("token.json"),
         "a relative XDG_CACHE_HOME must still be ignored"
     );
 }
@@ -277,7 +285,7 @@ fn bad_cache_path_does_not_probe_the_store() {
     assert!(reqs.is_empty(), "{reqs:?}");
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[test]
 fn real_keyring_probe_does_not_touch_the_client_account() {
     if std::env::var("FIELDS_REAL_KEYRING").as_deref() != Ok("1") {
@@ -319,10 +327,10 @@ impl Drop for RemoveDummy<'_> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct RemoveProbe;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl Drop for RemoveProbe {
     fn drop(&mut self) {
         if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, PROBE_ACCOUNT) {

@@ -40,22 +40,16 @@ fn remaining(deadline: Instant) -> Result<Duration, PrintError> {
     }
 }
 
-/// Holds an exclusive `flock` on `<cache dir>/.token.lock` until dropped,
-/// so concurrent prints spend a rotating refresh token only once.
 #[cfg(unix)]
-fn lock(cache_path: &Path, deadline: Instant) -> Result<File, PrintError> {
-    use std::os::fd::AsRawFd;
+fn open_lock_file(dir: &Path) -> Result<File, PrintError> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 
-    let dir = cache_path
-        .parent()
-        .ok_or_else(|| failed("cache path has no directory"))?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)
         .map_err(|_| failed("cannot create the cache directory"))?;
-    let file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
@@ -63,22 +57,56 @@ fn lock(cache_path: &Path, deadline: Instant) -> Result<File, PrintError> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(dir.join(".token.lock"))
-        .map_err(|_| failed("cannot open the refresh lock"))?;
-    loop {
-        // SAFETY: flock on a file descriptor we own; no memory involved.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(file);
-        }
-        if Instant::now() >= deadline {
-            return Err(failed("timed out waiting for another refresh"));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        .map_err(|_| failed("cannot open the refresh lock"))
 }
 
-#[cfg(not(unix))]
-fn lock(_cache_path: &Path, _deadline: Instant) -> Result<File, PrintError> {
+#[cfg(windows)]
+fn open_lock_file(dir: &Path) -> Result<File, PrintError> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+    std::fs::create_dir_all(dir).map_err(|_| failed("cannot create the cache directory"))?;
+    let lock_path = dir.join(".token.lock");
+    if let Ok(meta) = std::fs::symlink_metadata(&lock_path) {
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(failed("cannot open the refresh lock"));
+        }
+    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|_| failed("cannot open the refresh lock"))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_lock_file(_dir: &Path) -> Result<File, PrintError> {
     Err(failed("unsupported platform"))
+}
+
+/// Holds an exclusive OS file lock on `<cache dir>/.token.lock` until
+/// dropped, so concurrent prints spend a rotating refresh token only once.
+fn lock(cache_path: &Path, deadline: Instant) -> Result<File, PrintError> {
+    let dir = cache_path
+        .parent()
+        .ok_or_else(|| failed("cache path has no directory"))?;
+    let file = open_lock_file(dir)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(failed("timed out waiting for another refresh"));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::Error(_)) => {
+                return Err(failed("cannot lock the refresh lock"));
+            }
+        }
+    }
 }
 
 /// Returns the token to print, refreshing it if the cache is missing,

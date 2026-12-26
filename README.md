@@ -109,8 +109,8 @@ Intelligence provider, points `base_url` at
 `auth.command` to `fi-token print`. goose refreshes the command every
 `refresh_interval` of 60 seconds, with a 15 second timeout.
 
-Build or install the `fi-token` binary first (Linux and macOS), then write
-the provider file with:
+Build or install the `fi-token` binary first (Linux, macOS, or Windows), then
+write the provider file with:
 
 ```sh
 cargo build --release --locked
@@ -127,7 +127,7 @@ configured issuer and on the provider `base_url`. If preflight fails, the
 provider file is not written. Honour `GOOSE_PATH_ROOT` and
 `XDG_CONFIG_HOME` the same way goose does: the provider file lands under
 `$GOOSE_PATH_ROOT/config` when that variable is an absolute path,
-otherwise under `$XDG_CONFIG_HOME/goose` or `~/.config/goose`.
+otherwise under `$XDG_CONFIG_HOME/goose`, `%APPDATA%\Block\goose\config` on Windows, or `~/.config/goose`.
 
 After install:
 
@@ -147,7 +147,7 @@ grok-build reads per-model auth providers from the trusted user file
 file is shared with the rest of the user's grok-build settings, so
 install merges into it.
 
-Build or install the `fi-token` binary first (Linux and macOS), then
+Build or install the `fi-token` binary first (Linux, macOS, or Windows), then
 merge the Fields models with:
 
 ```sh
@@ -155,8 +155,7 @@ cargo build --release --locked
 ./target/release/fi-token grok install
 ```
 
-`grok install` writes `$HOME/.grok/config.toml`. `HOME` must be set
-and absolute. It upserts:
+`grok install` writes `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). It upserts:
 
 ```toml
 [auth_provider.fields]
@@ -364,14 +363,14 @@ The issuer must be an `https` URL, or `http` only for a loopback host
 
 | Item | Location |
 | --- | --- |
-| Config file | `$XDG_CONFIG_HOME/fi-token/config.json` if `XDG_CONFIG_HOME` is absolute, else `$HOME/.config/fi-token/config.json` |
-| Access-token cache | `$XDG_CACHE_HOME/fi-token/token.json` if `XDG_CACHE_HOME` is absolute, else `$HOME/.cache/fi-token/token.json`. Mode `0600`. Holds the access token, expiry, and the ID token when the issuer sent one. |
+| Config file | `$XDG_CONFIG_HOME/fi-token/config.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\fi-token\config.json` on Windows (falling back to `%USERPROFILE%\.config\fi-token\config.json`), else `$HOME/.config/fi-token/config.json` |
+| Access-token cache | `$XDG_CACHE_HOME/fi-token/token.json` if `XDG_CACHE_HOME` is absolute, else `%LOCALAPPDATA%\fi-token\token.json` on Windows (falling back to `%USERPROFILE%\.cache\fi-token\token.json`), else `$HOME/.cache/fi-token/token.json`. Mode `0600` on Unix. Holds the access token, expiry, and the ID token when the issuer sent one. |
 | Keychain service | `com.fieldsintelligence.fi-token` |
 | Keychain account | `{client_id}@{issuer}` |
 | Redirect / listen | `http://127.0.0.1:8765/callback`, listener `127.0.0.1:8765` only |
 | HTTP User-Agent | `fi-token/<version>` |
-| Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `$HOME/.config/goose/custom_providers/custom_fields_gateway.json`. Mode `0600`. |
-| grok-build config | `$HOME/.grok/config.toml`. `HOME` must be absolute. Mode `0600` after `fi-token grok install`. Shared with the user's other grok-build settings. |
+| Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\Block\goose\config\custom_providers\custom_fields_gateway.json` on Windows, else `$HOME/.config/goose/custom_providers/custom_fields_gateway.json`. Mode `0600` on Unix. |
+| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-token grok install`. Shared with the user's other grok-build settings. |
 
 The cache check accepts an existing regular file and leaves its bytes and
 mode alone. `print` still refuses a group- or world-accessible file when
@@ -392,11 +391,17 @@ stderr, or a log.
 
 ### Platform support
 
-Linux and macOS. On macOS the refresh token uses the system keychain. On
-Linux it uses Secret Service. The Linux build vendors libdbus, so
-`libdbus-1-dev` is not required. `fi-token goose install` and
-`fi-token grok install` support Linux and macOS only. The `print`
-refresh lock is Unix-only.
+Linux, macOS, and Windows:
+
+- **macOS:** Refresh tokens use the macOS Keychain.
+- **Linux:** Refresh tokens use Secret Service (`org.freedesktop.secrets`).
+  The Linux build vendors libdbus, so `libdbus-1-dev` is not required.
+- **Windows:** Refresh tokens use Windows Credential Manager (with automatic
+  chunking when a refresh token exceeds Windows's 2,560-byte credential blob
+  limit). Cache and ancestor checks reject Windows reparse points (symlinks
+  and directory junctions), file writes replace existing targets atomically,
+  and `fi-token print` uses cross-platform OS file locking to serialize
+  concurrent refreshes.
 
 ### Install
 

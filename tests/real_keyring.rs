@@ -1,9 +1,10 @@
-//! Real Secret Service round-trip through `KeyringStore`.
+//! Real OS keychain round-trip through `KeyringStore`.
 //!
 //! Every other test uses `MemoryStore`. This one is skipped unless
-//! `FIELDS_REAL_KEYRING=1`, and then it must store, read, and delete a dummy
-//! value in the OS keychain. CI sets the variable inside an unlocked login
-//! keyring and fails if the success line below is missing.
+//! `FIELDS_REAL_KEYRING=1`, and then it must store, read, overwrite, and
+//! delete dummy values (including realistic ~2 KB and >2,560-byte tokens) in
+//! the OS keychain. CI sets the variable inside an unlocked keyring and fails
+//! if the success line below is missing.
 
 use fi_token::store::{KeyringStore, SecretStore};
 
@@ -30,10 +31,11 @@ fn real_keyring_stores_reads_and_deletes_a_dummy_refresh_token() {
         return;
     }
 
-    let store = KeyringStore::new(ISSUER, CLIENT_ID).expect("open Secret Service entry");
+    let store = KeyringStore::new(ISSUER, CLIENT_ID).expect("open OS keychain entry");
     let _cleanup = RemoveDummy(&store);
     store.delete().expect("clear leftover dummy");
 
+    // 1. Normal token
     store
         .set(DUMMY)
         .expect("store dummy refresh token in the real keychain");
@@ -43,6 +45,42 @@ fn real_keyring_stores_reads_and_deletes_a_dummy_refresh_token() {
         "KeyringStore did not return the dummy it just stored"
     );
 
+    // 2. Realistic ~2 KB OIDC refresh JWT
+    let token_2k = format!("eyJhbGciOiJSUzI1NiJ9.{}", "a".repeat(2000));
+    store
+        .set(&token_2k)
+        .expect("store ~2 KB dummy refresh token in the real keychain");
+    assert_eq!(
+        store.get().expect("read ~2 KB dummy back").as_deref(),
+        Some(token_2k.as_str()),
+        "KeyringStore did not return the ~2 KB dummy it just stored"
+    );
+
+    // 3. >2,560-byte token (exceeds Windows CRED_MAX_CREDENTIAL_BLOB_SIZE)
+    let token_4k = format!("eyJhbGciOiJSUzI1NiJ9.{}", "b".repeat(4096));
+    store
+        .set(&token_4k)
+        .expect("store 4 KB dummy refresh token in the real keychain");
+    assert_eq!(
+        store.get().expect("read 4 KB dummy back").as_deref(),
+        Some(token_4k.as_str()),
+        "KeyringStore did not return the 4 KB dummy it just stored"
+    );
+
+    // 4. Overwrite longer token with shorter token (must clean stale chunks)
+    store
+        .set(DUMMY)
+        .expect("overwrite 4 KB dummy with short dummy");
+    assert_eq!(
+        store
+            .get()
+            .expect("read overwritten short dummy")
+            .as_deref(),
+        Some(DUMMY),
+        "KeyringStore did not return the overwritten short dummy"
+    );
+
+    // 5. Delete and verify absent
     store.delete().expect("delete dummy from the real keychain");
     assert_eq!(
         store.get().expect("read after delete"),

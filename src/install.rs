@@ -2,7 +2,7 @@
 //!
 //! `goose install` and `grok install` both resolve an absolute
 //! `fi-token` path, require an `https://` model `base_url`, run the same
-//! preflight checks, and write a mode `0600` file atomically.
+//! preflight checks, and write the target file atomically.
 
 use crate::config::{self, OidcConfig};
 use crate::preflight::{self, Connector, Resolver};
@@ -59,18 +59,23 @@ pub(crate) fn load_install_config(
     config::load(env, path.as_deref())
 }
 
-/// Write `body` to `path` atomically. On Unix the file is mode `0600`.
-/// Creates the parent directory (and missing ancestors) mode `0700` when
-/// needed. Existing directories are not chmodded.
+/// Write `body` to `path` atomically. On Unix the file is mode `0600`, and
+/// missing parent directories are created mode `0700` (existing directories
+/// are not chmodded). On Windows, replacement uses `NamedTempFile::persist`
+/// so existing target files are replaced atomically.
 pub fn write_atomic_private(path: &Path, body: &str, tmp_stem: &str) -> Result<(), String> {
     #[cfg(unix)]
     {
         write_atomic_private_unix(path, body, tmp_stem)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        write_atomic_private_windows(path, body, tmp_stem)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, body, tmp_stem);
-        Err("fi-token supports Linux and macOS only".into())
+        Err("fi-token supports Linux, macOS, and Windows only".into())
     }
 }
 
@@ -109,6 +114,29 @@ fn write_atomic_private_unix(path: &Path, body: &str, tmp_stem: &str) -> Result<
         let _ = std::fs::remove_file(&tmp);
     }
     result
+}
+
+#[cfg(windows)]
+fn write_atomic_private_windows(path: &Path, body: &str, tmp_stem: &str) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or_else(|| "install path has no parent directory".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+
+    let mut tmp = tempfile::Builder::new()
+        .prefix(&format!(".{tmp_stem}."))
+        .suffix(".tmp")
+        .tempfile_in(dir)
+        .map_err(|e| format!("cannot create temp file in {}: {e}", dir.display()))?;
+    tmp.write_all(body.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", tmp.path().display()))?;
+    tmp.as_file()
+        .sync_all()
+        .map_err(|e| format!("cannot write {}: {e}", tmp.path().display()))?;
+    tmp.persist(path)
+        .map_err(|e| format!("cannot install {}: {}", path.display(), e.error))?;
+    Ok(())
 }
 
 #[cfg(unix)]

@@ -3,12 +3,14 @@
 mod common;
 
 use common::bind_first_localhost;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
     std::fs::symlink_metadata(path)
         .unwrap()
@@ -100,6 +102,7 @@ fn missing_parent_that_can_be_created_is_ok() {
     assert!(out.stdout.is_empty());
     assert!(out.stderr.is_empty(), "{}", stderr(&out));
     assert!(parent.is_dir(), "creatable parent was not created");
+    #[cfg(unix)]
     assert_eq!(mode_of(&parent), 0o700);
     assert!(!path.exists(), "preflight wrote a token file");
     let names: Vec<_> = std::fs::read_dir(&parent)
@@ -115,6 +118,7 @@ fn existing_token_file_is_left_alone() {
     let path = dir.path().join("token.json");
     let body = b"{\"access_token\":\"synthetic-access-token\",\"expires_at\":1}";
     std::fs::write(&path, body).unwrap();
+    #[cfg(unix)]
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     let out = preflight_cache(&path);
     assert!(
@@ -125,6 +129,7 @@ fn existing_token_file_is_left_alone() {
     );
     assert!(out.stderr.is_empty(), "{}", stderr(&out));
     assert_eq!(std::fs::read(&path).unwrap(), body);
+    #[cfg(unix)]
     assert_eq!(mode_of(&path), 0o644);
 }
 

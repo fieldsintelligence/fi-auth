@@ -11,6 +11,7 @@ use fi_token::oidc::{http_client, refresh_grant, RefreshError};
 use fi_token::print::{run_print, REFRESH_BUDGET};
 use fi_token::store::{MemoryStore, SecretStore};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -49,6 +50,8 @@ fn write_cache(dir: &Path, token: &str, expires_at: u64) -> PathBuf {
         serde_json::json!({"access_token": token, "expires_at": expires_at}).to_string(),
     )
     .unwrap();
+    #[cfg(unix)]
+    #[cfg(unix)]
     fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
     p
 }
@@ -123,6 +126,7 @@ fn expired_cache_refreshes_and_rotates() {
         raw.contains("synthetic.id.token"),
         "id token from the refresh response is stored"
     );
+    #[cfg(unix)]
     assert_eq!(
         fs::metadata(&p).unwrap().permissions().mode() & 0o777,
         0o600
@@ -327,6 +331,7 @@ fn keychain_write_failure_fails_closed_and_prints_nothing() {
     server.join();
 }
 
+#[cfg(unix)]
 #[test]
 fn loose_or_odd_cache_is_refused_without_refreshing() {
     let d = tempfile::tempdir().unwrap();
