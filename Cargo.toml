@@ -16,6 +16,7 @@ exclude = [
     "tests/ci_shape.rs",
     "tests/ci_workflow_lean.rs",
     "tests/toolchain_pin.rs",
+    "tests/release_workflow.rs",
 ]
 
 [[bin]]
@@ -44,3 +45,14 @@ keyring = { version = "3.6.3", default-features = false, features = ["sync-secre
 
 [dev-dependencies]
 tempfile = "3"
+
+# cargo-binstall: download the prebuilt archive that the release workflow
+# attaches to the GitHub Release for this version. Files sit at the archive root.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+pkg-fmt = "tgz"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
+pkg-fmt = "zip"

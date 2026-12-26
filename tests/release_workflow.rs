@@ -1,0 +1,332 @@
+//! Release workflow shape of `.github/workflows/release.yml`, read as text,
+//! and its agreement with `[package.metadata.binstall]` in Cargo.toml.
+//! `.github/` is not part of the published crate, so this file is excluded
+//! from the crate tarball.
+
+use std::path::PathBuf;
+
+const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+const TARGETS: [&str; 5] = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+];
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(rel: &str) -> String {
+    let p = root().join(rel);
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()))
+}
+
+fn release() -> String {
+    read(".github/workflows/release.yml")
+}
+
+fn indent(l: &str) -> usize {
+    l.len() - l.trim_start().len()
+}
+
+fn significant(l: &str) -> bool {
+    let t = l.trim();
+    !t.is_empty() && !t.starts_with('#')
+}
+
+/// Lines of the block that starts at the line `head` at indentation `at`,
+/// excluding that line, up to the next significant line at the same or
+/// lower indentation.
+fn block_after(text: &str, at: usize, head: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| indent(l) == at && l.trim() == head)
+        .unwrap_or_else(|| panic!("PASS needs a `{head}` block at indent {at}"));
+    let mut out = Vec::new();
+    for l in &lines[start + 1..] {
+        if significant(l) && indent(l) <= at {
+            break;
+        }
+        out.push(l.to_string());
+    }
+    out
+}
+
+fn jobs(text: &str) -> Vec<(String, Vec<String>)> {
+    let body = block_after(text, 0, "jobs:");
+    let job_indent = body
+        .iter()
+        .find(|l| significant(l))
+        .map(|l| indent(l))
+        .expect("jobs");
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for l in &body {
+        if significant(l) && indent(l) == job_indent {
+            out.push((l.trim().trim_end_matches(':').to_string(), Vec::new()));
+        } else if let Some(last) = out.last_mut() {
+            last.1.push(l.clone());
+        }
+    }
+    out
+}
+
+fn job<'a>(js: &'a [(String, Vec<String>)], id: &str) -> &'a [String] {
+    &js.iter()
+        .find(|(n, _)| n == id)
+        .unwrap_or_else(|| panic!("PASS needs a job named `{id}`"))
+        .1
+}
+
+fn sig(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|l| significant(l))
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+fn uses(text: &str) -> Vec<String> {
+    text.lines()
+        .filter(|l| significant(l))
+        .filter_map(|l| {
+            let t = l.trim().trim_start_matches("- ");
+            t.strip_prefix("uses:").map(|v| {
+                v.split('#')
+                    .next()
+                    .unwrap()
+                    .trim()
+                    .trim_matches('"')
+                    .to_string()
+            })
+        })
+        .collect()
+}
+
+/// PASS: `on:` has `push` tags `v*` and `workflow_dispatch` with an
+/// optional `tag` input, and no pull_request trigger.
+#[test]
+fn triggers_are_version_tags_and_manual_dispatch() {
+    let wf = release();
+    let on = block_after(&wf, 0, "on:").join("\n");
+    assert!(
+        on.contains("push:") && on.contains("tags:") && on.contains("'v*'"),
+        "PASS needs push tags v*: {on}"
+    );
+    assert!(
+        on.contains("workflow_dispatch:") && on.contains("tag:"),
+        "PASS needs workflow_dispatch with a tag input: {on}"
+    );
+    assert!(
+        on.contains("required: false"),
+        "PASS needs the tag input to be optional"
+    );
+    assert!(
+        !on.contains("pull_request"),
+        "PASS needs no pull_request trigger on the release workflow"
+    );
+}
+
+/// PASS: top-level `permissions:` is exactly `contents: read`.
+#[test]
+fn top_level_permissions_are_read_only() {
+    let wf = release();
+    let perms = sig(&block_after(&wf, 0, "permissions:"));
+    assert_eq!(
+        perms,
+        vec!["contents: read".to_string()],
+        "PASS needs top-level permissions: contents: read"
+    );
+}
+
+/// PASS: `contents: write` appears only inside `publish-release`, and that
+/// job's permissions are exactly `contents: write`.
+#[test]
+fn contents_write_is_scoped_to_publish_release() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish_lines = job(&js, "publish-release");
+    let job_perms = sig(&block_after(&publish_lines.join("\n"), 4, "permissions:"));
+    assert_eq!(
+        job_perms,
+        vec!["contents: write".to_string()],
+        "PASS needs publish-release permissions: contents: write"
+    );
+    for (name, lines) in &js {
+        if name == "publish-release" {
+            continue;
+        }
+        assert!(
+            !lines.iter().any(|l| l.contains("write")),
+            "PASS needs no write permission in job {name}"
+        );
+    }
+    let writes = wf
+        .lines()
+        .filter(|l| significant(l) && l.contains("write"))
+        .count();
+    assert_eq!(
+        writes, 1,
+        "PASS needs exactly one write permission, in publish-release"
+    );
+}
+
+/// PASS: every `uses:` is pinned to a 40-hex SHA; checkout uses the same
+/// SHA as ci.yml; only checkout, upload-artifact, and download-artifact are used.
+#[test]
+fn actions_are_pinned_and_limited_to_first_party() {
+    let wf = release();
+    let ci = read(".github/workflows/ci.yml");
+    assert!(ci.contains(CHECKOUT), "PASS needs ci.yml to pin {CHECKOUT}");
+    let all = uses(&wf);
+    assert!(!all.is_empty(), "PASS needs uses: lines");
+    for u in &all {
+        let (action, sha) = u.rsplit_once('@').unwrap_or_else(|| panic!("unpinned {u}"));
+        assert!(
+            sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+            "PASS needs a full SHA pin: {u}"
+        );
+        assert!(
+            matches!(
+                action,
+                "actions/checkout" | "actions/upload-artifact" | "actions/download-artifact"
+            ),
+            "PASS needs only first-party artifact and checkout actions; found {action}"
+        );
+    }
+    for u in all.iter().filter(|u| u.starts_with("actions/checkout@")) {
+        assert_eq!(u, CHECKOUT, "PASS needs checkout pinned as in ci.yml");
+    }
+    assert!(all
+        .iter()
+        .any(|u| u.starts_with("actions/upload-artifact@")));
+    assert!(all
+        .iter()
+        .any(|u| u.starts_with("actions/download-artifact@")));
+}
+
+/// PASS: the build matrix names all five targets on the expected runners,
+/// builds with --locked, and checks out the resolved tag without credentials.
+#[test]
+fn build_matrix_covers_five_targets() {
+    let wf = release();
+    let js = jobs(&wf);
+    let build = job(&js, "build").join("\n");
+    for (target, os) in [
+        ("aarch64-apple-darwin", "macos-14"),
+        ("x86_64-apple-darwin", "macos-14"),
+        ("x86_64-unknown-linux-gnu", "ubuntu-latest"),
+        ("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm"),
+        ("x86_64-pc-windows-msvc", "windows-latest"),
+    ] {
+        let needle = format!("- target: {target}\n            os: {os}");
+        assert!(
+            build.contains(&needle),
+            "PASS needs {target} on {os} in the build matrix"
+        );
+    }
+    let listed = build
+        .lines()
+        .filter(|l| l.trim().starts_with("- target:"))
+        .count();
+    assert_eq!(
+        listed,
+        TARGETS.len(),
+        "PASS needs exactly five matrix targets"
+    );
+    assert!(build.contains("cargo build --release --locked --target"));
+    assert!(build.contains("rustup target add"));
+    assert!(build.contains("persist-credentials: false"));
+    assert!(build.contains("ref: ${{ needs.resolve-tag.outputs.tag }}"));
+}
+
+/// PASS: archives are named `fi-token-${TAG}-<target>` (.tar.gz, .zip on
+/// Windows) and hold the binary, LICENSE, and README.md at the root.
+#[test]
+fn archives_use_the_release_names_and_root_layout() {
+    let wf = release();
+    assert!(wf.contains("name=\"fi-token-${TAG}-${TARGET}\""));
+    assert!(wf.contains("\"out/$name.tar.gz\""));
+    assert!(wf.contains("\"out/$name.zip\""));
+    assert!(wf.contains("tar -C stage -czf \"out/$name.tar.gz\" fi-token LICENSE README.md"));
+    assert!(wf.contains("7z a -tzip \"../out/$name.zip\" fi-token.exe LICENSE README.md"));
+}
+
+/// PASS: publish-release writes SHA256SUMS.txt and attaches assets with
+/// `gh release`, creating the release only when it does not exist.
+#[test]
+fn publish_release_uploads_archives_and_checksums_with_gh() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish = job(&js, "publish-release").join("\n");
+    assert!(publish.contains("sha256sum fi-token-\"$TAG\"-* > SHA256SUMS.txt"));
+    assert!(publish.contains("gh release view \"$TAG\""));
+    assert!(publish.contains("gh release upload \"$TAG\""));
+    assert!(publish.contains("--clobber"));
+    assert!(publish.contains("gh release create \"$TAG\""));
+    assert!(publish.contains("--verify-tag"));
+    assert!(publish.contains("SHA256SUMS.txt"));
+    for t in TARGETS {
+        assert!(
+            publish.contains(&format!("fi-token-${{TAG}}-{t}")),
+            "PASS needs publish-release to expect the {t} archive"
+        );
+    }
+}
+
+/// PASS: `[package.metadata.binstall]` points at the release archives:
+/// `{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }`
+/// with .tar.gz (tgz), .zip on Windows, and the binary at the archive root.
+#[test]
+fn binstall_metadata_matches_the_release_archives() {
+    let toml = read("Cargo.toml");
+    let start = toml
+        .find("[package.metadata.binstall]")
+        .expect("PASS needs [package.metadata.binstall]");
+    let section = &toml[start..];
+    for needle in [
+        "pkg-url = \"{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz\"",
+        "pkg-fmt = \"tgz\"",
+        "bin-dir = \"{ bin }{ binary-ext }\"",
+        "[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]",
+        "pkg-url = \"{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip\"",
+        "pkg-fmt = \"zip\"",
+    ] {
+        assert!(
+            section.contains(needle),
+            "PASS needs binstall metadata {needle}"
+        );
+    }
+    assert!(
+        toml.contains("repository = \"https://github.com/fieldsintelligence/fi-token\""),
+        "PASS needs repository to point at the GitHub releases"
+    );
+    assert!(
+        toml.contains("\"tests/release_workflow.rs\""),
+        "PASS needs tests/release_workflow.rs excluded from the crate"
+    );
+}
+
+/// PASS: README documents prebuilt downloads, checksum verification,
+/// cargo binstall, and cargo install.
+#[test]
+fn readme_documents_binary_install() {
+    let readme = read("README.md");
+    for needle in [
+        "SHA256SUMS.txt",
+        "cargo binstall fi-token",
+        "cargo install fi-token",
+        "fi-token-<tag>-<target>",
+    ] {
+        assert!(
+            readme.contains(needle),
+            "PASS needs README to mention {needle}"
+        );
+    }
+    assert!(
+        !readme.contains("does not ship them"),
+        "PASS needs README not to say prebuilt binaries are not shipped"
+    );
+}

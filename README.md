@@ -398,16 +398,55 @@ Linux it uses Secret Service. The Linux build vendors libdbus, so
 `fi-token grok install` support Linux and macOS only. The `print`
 refresh lock is Unix-only.
 
-### Build
+### Install
 
-Distribution in this repository is source-only:
+#### Prebuilt binaries
+
+Each [GitHub Release](https://github.com/fieldsintelligence/fi-token/releases)
+has archives named `fi-token-<tag>-<target>`, with `fi-token` (or
+`fi-token.exe`), `LICENSE`, and `README.md` at the archive root:
+
+| Platform | Target | Archive |
+| --- | --- | --- |
+| macOS, Apple silicon | `aarch64-apple-darwin` | `.tar.gz` |
+| macOS, Intel | `x86_64-apple-darwin` | `.tar.gz` |
+| Linux, x86_64 | `x86_64-unknown-linux-gnu` | `.tar.gz` |
+| Linux, arm64 | `aarch64-unknown-linux-gnu` | `.tar.gz` |
+| Windows, x86_64 | `x86_64-pc-windows-msvc` | `.zip` |
+
+Check the download against `SHA256SUMS.txt` from the same release before
+unpacking it:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS.txt   # Linux
+shasum -a 256 --check SHA256SUMS.txt                # macOS
+```
+
+On Windows, compare `(Get-FileHash .\fi-token-v0.1.0-x86_64-pc-windows-msvc.zip).Hash`
+with the matching line in `SHA256SUMS.txt`.
+
+#### cargo binstall
+
+[`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) installs the
+prebuilt binary from GitHub Releases, without compiling:
+
+```sh
+cargo binstall fi-token
+```
+
+#### cargo install
+
+Build from the source published on crates.io (needs Rust):
+
+```sh
+cargo install fi-token
+```
+
+### Build
 
 ```sh
 cargo build --release --locked
 ```
-
-Prebuilt release binaries need their own signing and provenance spec.
-This repository does not ship them.
 
 ### Testing
 

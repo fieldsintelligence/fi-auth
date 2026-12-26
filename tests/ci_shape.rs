@@ -30,17 +30,28 @@ fn workflow_files() -> Vec<PathBuf> {
 
 fn the_workflow() -> String {
     let files = workflow_files();
-    assert_eq!(
-        files.len(),
-        1,
-        "PASS needs exactly one workflow file in .github/workflows/; found {files:?}"
+    let names: Vec<String> = files
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        names.iter().any(|n| n == "ci.yml"),
+        "PASS needs .github/workflows/ci.yml; found {names:?}"
     );
-    assert_eq!(
-        files[0].file_name().and_then(|n| n.to_str()),
-        Some("ci.yml"),
-        "PASS needs the workflow file to be named ci.yml; found {files:?}"
+    let extra: Vec<&String> = names
+        .iter()
+        .filter(|n| n.as_str() != "ci.yml" && n.as_str() != "release.yml")
+        .collect();
+    assert!(
+        extra.is_empty(),
+        "PASS needs only ci.yml and release.yml in .github/workflows/; unexpected {extra:?}"
     );
-    std::fs::read_to_string(&files[0]).unwrap()
+    std::fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap()
 }
 
 fn indent(l: &str) -> usize {
@@ -118,9 +129,9 @@ fn job<'a>(js: &'a [(String, Vec<String>)], id: &str) -> &'a [String] {
     &found[0].1
 }
 
-/// PASS: `.github/workflows/` holds exactly one file, named `ci.yml`.
+/// PASS: `.github/workflows/` holds only `ci.yml` and `release.yml`, and `ci.yml` is present.
 #[test]
-fn exactly_one_workflow_named_ci() {
+fn only_ci_and_release_workflows_and_ci_is_present() {
     let _ = the_workflow();
 }
 
