@@ -100,18 +100,36 @@ fn fields_oidc_env_still_overrides() {
     assert_eq!(c.issuer, "https://idp.test.invalid/application/o/other/");
 }
 
+fn abs(rel: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!("C:\\{}", rel.trim_start_matches('/').replace('/', "\\"))
+    }
+    #[cfg(not(windows))]
+    {
+        format!("/{}", rel.trim_start_matches('/'))
+    }
+}
+
 /// PASS: config path is `$XDG_CONFIG_HOME/fi-token/config.json`, else
 /// `$HOME/.config/fi-token/config.json`.
 #[test]
 fn config_folder_is_fi_token() {
+    let xcfg = abs("x/cfg");
+    let h = abs("h");
     assert_eq!(
-        config::default_config_path(env_of(&[("XDG_CONFIG_HOME", "/x/cfg")])),
-        Some(PathBuf::from("/x/cfg/fi-token/config.json")),
+        config::default_config_path(env_of(&[("XDG_CONFIG_HOME", &xcfg)])),
+        Some(PathBuf::from(&xcfg).join("fi-token").join("config.json")),
         "PASS needs $XDG_CONFIG_HOME/fi-token/config.json"
     );
     assert_eq!(
-        config::default_config_path(env_of(&[("HOME", "/h")])),
-        Some(PathBuf::from("/h/.config/fi-token/config.json")),
+        config::default_config_path(env_of(&[("HOME", &h)])),
+        Some(
+            PathBuf::from(&h)
+                .join(".config")
+                .join("fi-token")
+                .join("config.json")
+        ),
         "PASS needs $HOME/.config/fi-token/config.json"
     );
 }
@@ -120,28 +138,31 @@ fn config_folder_is_fi_token() {
 /// XDG default; the old config env var is ignored.
 #[test]
 fn fi_token_config_env_behaviour() {
+    let abs_c = abs("abs/c.json");
+    let old_c = abs("old/c.json");
+    let x = abs("x");
+    let h = abs("h");
     assert_eq!(
-        config::default_config_path(env_of(&[
-            ("FI_TOKEN_CONFIG", "/abs/c.json"),
-            ("HOME", "/h")
-        ])),
-        Some(PathBuf::from("/abs/c.json")),
+        config::default_config_path(env_of(&[("FI_TOKEN_CONFIG", &abs_c), ("HOME", &h)])),
+        Some(PathBuf::from(&abs_c)),
         "PASS needs absolute FI_TOKEN_CONFIG honoured"
     );
     for v in ["rel/c.json", ""] {
         assert_eq!(
-            config::default_config_path(env_of(&[
-                ("FI_TOKEN_CONFIG", v),
-                ("XDG_CONFIG_HOME", "/x")
-            ])),
-            Some(PathBuf::from("/x/fi-token/config.json")),
+            config::default_config_path(env_of(&[("FI_TOKEN_CONFIG", v), ("XDG_CONFIG_HOME", &x)])),
+            Some(PathBuf::from(&x).join("fi-token").join("config.json")),
             "PASS needs FI_TOKEN_CONFIG={v:?} to fall back to the XDG default"
         );
     }
     let old = format!("{OLD_ENV_PREFIX}CONFIG");
     assert_eq!(
-        config::default_config_path(env_of(&[(old.as_str(), "/old/c.json"), ("HOME", "/h")])),
-        Some(PathBuf::from("/h/.config/fi-token/config.json")),
+        config::default_config_path(env_of(&[(old.as_str(), &old_c), ("HOME", &h)])),
+        Some(
+            PathBuf::from(&h)
+                .join(".config")
+                .join("fi-token")
+                .join("config.json")
+        ),
         "PASS needs the old config env var ignored"
     );
 }
@@ -151,27 +172,35 @@ fn fi_token_config_env_behaviour() {
 /// old cache env var is ignored.
 #[test]
 fn cache_folder_and_env() {
+    let xc = abs("x/c");
+    let h = abs("h");
+    let abs_t = abs("abs/t.json");
+    let old_t = abs("old/t.json");
     assert_eq!(
-        cache::default_cache_path(env_of(&[("XDG_CACHE_HOME", "/x/c")])).unwrap(),
-        PathBuf::from("/x/c/fi-token/token.json"),
+        cache::default_cache_path(env_of(&[("XDG_CACHE_HOME", &xc)])).unwrap(),
+        PathBuf::from(&xc).join("fi-token").join("token.json"),
         "PASS needs $XDG_CACHE_HOME/fi-token/token.json"
     );
     assert_eq!(
-        cache::default_cache_path(env_of(&[("HOME", "/h")])).unwrap(),
-        PathBuf::from("/h/.cache/fi-token/token.json"),
+        cache::default_cache_path(env_of(&[("HOME", &h)])).unwrap(),
+        PathBuf::from(&h)
+            .join(".cache")
+            .join("fi-token")
+            .join("token.json"),
         "PASS needs $HOME/.cache/fi-token/token.json"
     );
     assert_eq!(
-        cache::default_cache_path(env_of(&[("FI_TOKEN_CACHE", "/abs/t.json"), ("HOME", "/h")]))
-            .unwrap(),
-        PathBuf::from("/abs/t.json"),
+        cache::default_cache_path(env_of(&[("FI_TOKEN_CACHE", &abs_t), ("HOME", &h)])).unwrap(),
+        PathBuf::from(&abs_t),
         "PASS needs FI_TOKEN_CACHE honoured"
     );
     let old = format!("{OLD_ENV_PREFIX}CACHE");
     assert_eq!(
-        cache::default_cache_path(env_of(&[(old.as_str(), "/old/t.json"), ("HOME", "/h")]))
-            .unwrap(),
-        PathBuf::from("/h/.cache/fi-token/token.json"),
+        cache::default_cache_path(env_of(&[(old.as_str(), &old_t), ("HOME", &h)])).unwrap(),
+        PathBuf::from(&h)
+            .join(".cache")
+            .join("fi-token")
+            .join("token.json"),
         "PASS needs the old cache env var ignored"
     );
 }

@@ -98,31 +98,36 @@ fn install_ok(root: &Path, bin: Option<&Path>) -> PathBuf {
 
 #[test]
 fn config_dir_precedence_matches_goose() {
+    #[cfg(windows)]
+    let (g_abs, x_abs, h_abs) = (r"C:\g", r"C:\x", r"C:\h");
+    #[cfg(not(windows))]
+    let (g_abs, x_abs, h_abs) = ("/g", "/x", "/h");
+
     assert_eq!(
         config_dir(env_of(&[
-            ("GOOSE_PATH_ROOT", "/g"),
-            ("XDG_CONFIG_HOME", "/x"),
-            ("HOME", "/h"),
+            ("GOOSE_PATH_ROOT", g_abs),
+            ("XDG_CONFIG_HOME", x_abs),
+            ("HOME", h_abs),
         ]))
         .unwrap(),
-        PathBuf::from("/g/config")
+        PathBuf::from(g_abs).join("config")
     );
     assert_eq!(
-        config_dir(env_of(&[("XDG_CONFIG_HOME", "/x"), ("HOME", "/h")])).unwrap(),
-        PathBuf::from("/x/goose")
+        config_dir(env_of(&[("XDG_CONFIG_HOME", x_abs), ("HOME", h_abs)])).unwrap(),
+        PathBuf::from(x_abs).join("goose")
     );
     assert_eq!(
-        config_dir(env_of(&[("HOME", "/h")])).unwrap(),
-        PathBuf::from("/h/.config/goose")
+        config_dir(env_of(&[("HOME", h_abs)])).unwrap(),
+        PathBuf::from(h_abs).join(".config").join("goose")
     );
     assert_eq!(
         config_dir(env_of(&[
             ("GOOSE_PATH_ROOT", "rel"),
             ("XDG_CONFIG_HOME", "also-rel"),
-            ("HOME", "/h"),
+            ("HOME", h_abs),
         ]))
         .unwrap(),
-        PathBuf::from("/h/.config/goose")
+        PathBuf::from(h_abs).join(".config").join("goose")
     );
     assert!(config_dir(env_of(&[])).is_err());
 }
