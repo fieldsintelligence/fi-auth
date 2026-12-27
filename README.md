@@ -5,10 +5,41 @@ access token from the identity provider (Authentik / Entra) and
 prints that token for any program that needs one. It is not tied to any
 harness. The model never sees the credentials.
 
+- [Install](#install)
 - [How it works](#how-it-works)
 - [Where it fits](#where-it-fits)
 - [Using it with harnesses](#using-it-with-harnesses)
 - [Reference](#reference)
+
+## Install
+
+On macOS and Linux, install the latest release with:
+
+```sh
+curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh
+```
+
+That script detects the OS and CPU, downloads the matching
+`fi-token-<tag>-<target>.tar.gz` from
+[GitHub Releases](https://github.com/fieldsintelligence/fi-token/releases),
+checks it against `SHA256SUMS.txt`, and installs `fi-token` to
+`$HOME/.local/bin`. Pin a release or choose another directory with:
+
+```sh
+FI_TOKEN_VERSION=v0.2.0 FI_TOKEN_INSTALL_DIR="$HOME/bin" \
+  sh -c "$(curl -fsSL https://fieldsintelligence.com/install/fi-token.sh)"
+```
+
+Or export those variables before the `curl | sh` pipeline.
+
+If you prefer to unpack a release yourself, download the archive for your
+platform from GitHub Releases and check it against `SHA256SUMS.txt` from
+the same release. Archives are named `fi-token-<tag>-<target>` and hold
+`fi-token` (or `fi-token.exe` on Windows), `LICENSE`, and `README.md` at
+the archive root. Windows uses the `.zip`
+`fi-token-<tag>-x86_64-pc-windows-msvc.zip`; the curl installer is for
+macOS and Linux only. Checksums, `cargo binstall`, and `cargo install`
+are under [Reference: Install](#install-1).
 
 ## How it works
 
@@ -109,7 +140,7 @@ Intelligence provider, points `base_url` at
 `auth.command` to `fi-token print`. goose refreshes the command every
 `refresh_interval` of 60 seconds, with a 15 second timeout.
 
-Build or install the `fi-token` binary first (Linux, macOS, or Windows), then
+Install the `fi-token` binary first (see [Install](#install)), then
 write the provider file with:
 
 ```sh
@@ -147,7 +178,7 @@ grok-build reads per-model auth providers from the trusted user file
 file is shared with the rest of the user's grok-build settings, so
 install merges into it.
 
-Build or install the `fi-token` binary first (Linux, macOS, or Windows), then
+Install the `fi-token` binary first (see [Install](#install)), then
 merge the Fields models with:
 
 ```sh
