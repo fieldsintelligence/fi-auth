@@ -174,7 +174,7 @@ fn config_example_uses_fi_token_client_and_issuer() {
 
 /// PASS: provider JSON `auth.command` is `fi-token`, and provider identity
 /// (name `custom_fields_gateway`, engine `openai`, first model `fields-core`)
-/// is unchanged. `fields-aux` is listed second.
+/// is unchanged. `fields-aux` is listed second. `fields-sec` is listed third.
 #[test]
 fn provider_json_command_is_fi_token_and_identity_is_kept() {
     let v: serde_json::Value =
@@ -187,9 +187,13 @@ fn provider_json_command_is_fi_token_and_identity_is_kept() {
         "fields-aux is the second written model"
     );
     assert_eq!(
+        v["models"][2]["name"], "fields-sec",
+        "fields-sec is the third written model"
+    );
+    assert_eq!(
         v["models"].as_array().map(Vec::len),
-        Some(2),
-        "provider JSON lists fields-core then fields-aux"
+        Some(3),
+        "provider JSON lists fields-core, fields-aux, then fields-sec"
     );
     assert_eq!(
         v["auth"]["command"], "fi-token",

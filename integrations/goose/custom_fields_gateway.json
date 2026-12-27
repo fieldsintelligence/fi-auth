@@ -12,6 +12,10 @@
     {
       "name": "fields-aux",
       "context_limit": 262144
+    },
+    {
+      "name": "fields-sec",
+      "context_limit": 262144
     }
   ],
   "dynamic_models": false,

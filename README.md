@@ -135,10 +135,10 @@ request, or when the pass expires, because the pass lasts only minutes.
 goose already has that hook. The provider file
 `integrations/goose/custom_fields_gateway.json` names the Fields
 Intelligence provider, points `base_url` at
-`https://ai.fieldsintelligence.com/v1`, offers models `fields-core` then
-`fields-aux` with `"context_limit": 262144` on both, and sets
-`auth.command` to `fi-token print`. goose refreshes the command every
-`refresh_interval` of 60 seconds, with a 15 second timeout.
+`https://ai.fieldsintelligence.com/v1`, offers models `fields-core`,
+`fields-aux`, then `fields-sec` with `"context_limit": 262144` on each,
+and sets `auth.command` to `fi-token print`. goose refreshes the command
+every `refresh_interval` of 60 seconds, with a 15 second timeout.
 
 Install the `fi-token` binary first (see [Install](#install)), then
 write the provider file with:
@@ -164,7 +164,7 @@ After install:
 
 1. Run `fi-token login`.
 2. In goose, pick the "Fields Intelligence" provider and model
-   `fields-core` (or `fields-aux`).
+   `fields-core` (or `fields-aux` or `fields-sec`).
 
 ### grok (xAI grok-build CLI)
 
@@ -204,6 +204,13 @@ context_window = 262144
 model = "fields-aux"
 base_url = "https://ai.fieldsintelligence.com/v1"
 name = "Fields Aux"
+auth_provider = "fields"
+context_window = 262144
+
+[model.fields-sec]
+model = "fields-sec"
+base_url = "https://ai.fieldsintelligence.com/v1"
+name = "Fields Sec"
 auth_provider = "fields"
 context_window = 262144
 ```
@@ -289,7 +296,7 @@ usage: fi-token [print|login|logout|preflight|install|help]
 | `fi-token preflight [URL...]` | Check that each host is a public address, or a Fields mesh address that accepts a TCP connection. With no URLs, check the configured issuer. `login` runs the same check before discovery. |
 | `fi-token preflight --cache` | Check only that the token cache path is usable. No keychain and no network. Exit 0 when the path is usable. Exit 5 when it is not, with one stderr line and no token. |
 | `fi-token install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
-| `fi-token install grok` | Merge the Fields Intelligence models (`fields-core` and `fields-aux`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-token` path into `[auth_provider.fields].command`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
+| `fi-token install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-token` path into `[auth_provider.fields].command`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
 | `fi-token help` | Print the usage text. `-h` and `--help` do the same. |
 
 `login` opens the system browser to `http://127.0.0.1:8765/start` (`open`

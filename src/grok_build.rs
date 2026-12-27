@@ -1,10 +1,11 @@
 //! Install the Fields Intelligence models for the grok-build CLI.
 //!
 //! `fi-token install grok` merges `[auth_provider.fields]`,
-//! `[model.fields-core]`, `[model.fields-aux]`, and, when needed,
-//! `[models].default` into `$HOME/.grok/config.toml`. That file is shared
-//! with the user's other grok-build settings, so the merge uses `toml_edit`
-//! and leaves unrelated sections, keys, comments, and formatting in place.
+//! `[model.fields-core]`, `[model.fields-aux]`, `[model.fields-sec]`, and,
+//! when needed, `[models].default` into `$HOME/.grok/config.toml`. That file
+//! is shared with the user's other grok-build settings, so the merge uses
+//! `toml_edit` and leaves unrelated sections, keys, comments, and formatting
+//! in place.
 //!
 //! grok-build honours per-model auth providers only from the trusted user
 //! file, never from a project `.grok/config.toml`.
@@ -15,8 +16,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use toml_edit::{value, Array, DocumentMut, Item, Table};
 
-/// Fields Intelligence model endpoint written into `[model.fields-core]`
-/// and `[model.fields-aux]`.
+/// Fields Intelligence model endpoint written into `[model.fields-core]`,
+/// `[model.fields-aux]`, and `[model.fields-sec]`.
 pub const BASE_URL: &str = "https://ai.fieldsintelligence.com/v1";
 /// Default model id grok-build sends to the Fields endpoint.
 pub const MODEL_ID: &str = "fields-core";
@@ -26,9 +27,13 @@ pub const MODEL_NAME: &str = "Fields Core";
 pub const AUX_MODEL_ID: &str = "fields-aux";
 /// Display name in the grok-build model picker for [`AUX_MODEL_ID`].
 pub const AUX_MODEL_NAME: &str = "Fields Aux";
+/// Third Fields model id written after [`AUX_MODEL_ID`].
+pub const SEC_MODEL_ID: &str = "fields-sec";
+/// Display name in the grok-build model picker for [`SEC_MODEL_ID`].
+pub const SEC_MODEL_NAME: &str = "Fields Sec";
 /// Named auth provider that runs `fi-token print`.
 pub const AUTH_PROVIDER: &str = "fields";
-/// Context window written on both Fields models, in tokens.
+/// Context window written on the Fields models, in tokens.
 pub const CONTEXT_WINDOW: i64 = 262_144;
 /// File name under `$HOME/.grok/`.
 pub const CONFIG_FILE: &str = "config.toml";
@@ -186,6 +191,7 @@ pub fn merge_config(
         let models_table = ensure_table(&mut doc["model"], "model")?;
         upsert_model(models_table, MODEL_ID, MODEL_NAME)?;
         upsert_model(models_table, AUX_MODEL_ID, AUX_MODEL_NAME)?;
+        upsert_model(models_table, SEC_MODEL_ID, SEC_MODEL_NAME)?;
     }
 
     let action = {
@@ -410,10 +416,32 @@ mod tests {
             doc["model"]["fields-aux"]["context_window"].as_integer(),
             Some(CONTEXT_WINDOW)
         );
+        assert_eq!(
+            doc["model"]["fields-sec"]["model"].as_str(),
+            Some(SEC_MODEL_ID)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["base_url"].as_str(),
+            Some(BASE_URL)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["name"].as_str(),
+            Some(SEC_MODEL_NAME)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["auth_provider"].as_str(),
+            Some(AUTH_PROVIDER)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["context_window"].as_integer(),
+            Some(CONTEXT_WINDOW)
+        );
         assert_eq!(doc["models"]["default"].as_str(), Some(MODEL_ID));
         let core_at = body.find("[model.fields-core]").expect("fields-core table");
         let aux_at = body.find("[model.fields-aux]").expect("fields-aux table");
+        let sec_at = body.find("[model.fields-sec]").expect("fields-sec table");
         assert!(core_at < aux_at, "{body}");
+        assert!(aux_at < sec_at, "{body}");
     }
 
     #[test]
@@ -482,6 +510,22 @@ max_thoughts_width = 120
             doc["model"]["fields-aux"]["context_window"].as_integer(),
             Some(CONTEXT_WINDOW)
         );
+        assert_eq!(
+            doc["model"]["fields-sec"]["model"].as_str(),
+            Some(SEC_MODEL_ID)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["name"].as_str(),
+            Some(SEC_MODEL_NAME)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["auth_provider"].as_str(),
+            Some(AUTH_PROVIDER)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["context_window"].as_integer(),
+            Some(CONTEXT_WINDOW)
+        );
     }
 
     #[test]
@@ -511,6 +555,11 @@ temperature = 0.2
 model = "old-aux"
 context_window = 64000
 max_tokens = 4096
+
+[model.fields-sec]
+model = "old-sec"
+context_window = 32000
+timeout_secs = 30
 "#;
         let (body, _) = merge_config(Some(existing), Path::new("/new/fi-token"), false).unwrap();
         let doc: DocumentMut = body.parse().unwrap();
@@ -560,6 +609,30 @@ max_tokens = 4096
         assert_eq!(
             doc["model"]["fields-aux"]["max_tokens"].as_integer(),
             Some(4096)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["model"].as_str(),
+            Some(SEC_MODEL_ID)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["base_url"].as_str(),
+            Some(BASE_URL)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["name"].as_str(),
+            Some(SEC_MODEL_NAME)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["auth_provider"].as_str(),
+            Some(AUTH_PROVIDER)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["context_window"].as_integer(),
+            Some(CONTEXT_WINDOW)
+        );
+        assert_eq!(
+            doc["model"]["fields-sec"]["timeout_secs"].as_integer(),
+            Some(30)
         );
     }
 

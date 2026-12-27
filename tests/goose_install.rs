@@ -185,11 +185,13 @@ fn install_writes_provider_after_preflight() {
     assert_eq!(value["auth"]["command"], BIN);
     assert_eq!(value["base_url"], "https://ai.fieldsintelligence.com/v1");
     let models = value["models"].as_array().unwrap();
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
     assert_eq!(models[0]["name"], "fields-core");
     assert_eq!(models[0]["context_limit"], 262144);
     assert_eq!(models[1]["name"], "fields-aux");
     assert_eq!(models[1]["context_limit"], 262144);
+    assert_eq!(models[2]["name"], "fields-sec");
+    assert_eq!(models[2]["context_limit"], 262144);
 }
 
 #[test]
