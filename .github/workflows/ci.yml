@@ -53,7 +53,8 @@ jobs:
           # on the runner image.
           sudo apt-get install -y --no-install-recommends \
             gnome-keyring \
-            dbus-x11
+            dbus-x11 \
+            shellcheck
 
       # The runner image ships its own stable toolchain. The crate cache hashes
       # every installed toolchain, so keep only the one pinned in rust-toolchain.toml.
@@ -80,6 +81,14 @@ jobs:
             . -> target
           cache-shared-key: fi-token
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check install.sh
+        run: |
+          set -euo pipefail
+          test -x install.sh
+          sh -n install.sh
+          shellcheck -s sh install.sh
+          sh tests/install.sh
 
       - name: Format and clippy
         run: |
