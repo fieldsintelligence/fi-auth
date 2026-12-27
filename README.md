@@ -522,6 +522,18 @@ Build from the source published on crates.io (needs Rust):
 cargo install fi-token
 ```
 
+### Release
+
+`.github/workflows/release.yml` builds the platform archives and attaches
+them to the GitHub Release. After that GitHub Release succeeds, the same
+workflow publishes the crate to crates.io on a `v*` tag push, or on
+`workflow_dispatch` with `publish_crate: true`. Manual dispatch leaves
+`publish_crate` at `false`, so a backfill of GitHub Release assets does
+not publish to crates.io unless that input is set.
+
+Publishing needs the repository secret `CARGO_REGISTRY_TOKEN` (a crates.io
+API token). The workflow fails if that secret is empty or unset.
+
 ### Build
 
 ```sh

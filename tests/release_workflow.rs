@@ -309,6 +309,123 @@ fn binstall_metadata_matches_the_release_archives() {
     );
 }
 
+/// PASS: `workflow_dispatch` has a boolean `publish_crate` input that
+/// defaults to false, so a manual run never publishes to crates.io unless
+/// the operator opts in.
+#[test]
+fn dispatch_publish_crate_defaults_to_false() {
+    let wf = release();
+    let on = block_after(&wf, 0, "on:").join("\n");
+    let input = block_after(&on, 6, "publish_crate:").join("\n");
+    assert!(
+        input.contains("type: boolean"),
+        "PASS needs publish_crate type: boolean: {input}"
+    );
+    assert!(
+        input.contains("default: false"),
+        "PASS needs publish_crate default: false: {input}"
+    );
+    assert!(
+        input.contains("required: false"),
+        "PASS needs publish_crate required: false: {input}"
+    );
+}
+
+/// PASS: `publish-crate` exists, needs `resolve-tag` and `publish-release`,
+/// and is gated on a `v*` tag push or opt-in `inputs.publish_crate`.
+#[test]
+fn publish_crate_depends_on_release_and_is_gated() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish = job(&js, "publish-crate");
+    let body = publish.join("\n");
+    let needs = sig(publish)
+        .into_iter()
+        .find(|l| l.starts_with("needs:"))
+        .unwrap_or_default();
+    assert!(
+        needs.contains("resolve-tag") && needs.contains("publish-release"),
+        "PASS needs publish-crate to need resolve-tag and publish-release, got {needs}"
+    );
+    let gate = sig(publish)
+        .into_iter()
+        .find(|l| l.starts_with("if:"))
+        .unwrap_or_default();
+    assert!(
+        gate.contains("github.event_name == 'push'")
+            && gate.contains("inputs.publish_crate == true"),
+        "PASS needs publish-crate gated on push or inputs.publish_crate, got {gate}"
+    );
+    assert!(
+        body.contains("runs-on: ubuntu-24.04"),
+        "PASS needs publish-crate on ubuntu-24.04"
+    );
+    assert!(
+        body.contains("timeout-minutes: 15"),
+        "PASS needs publish-crate timeout-minutes: 15"
+    );
+    assert!(
+        body.contains("ref: ${{ needs.resolve-tag.outputs.tag }}"),
+        "PASS needs publish-crate to check out the resolved release tag"
+    );
+    assert!(
+        body.contains("persist-credentials: false"),
+        "PASS needs publish-crate checkout persist-credentials: false"
+    );
+}
+
+/// PASS: `publish-crate` uses `secrets.CARGO_REGISTRY_TOKEN` and runs
+/// `cargo publish --locked`.
+#[test]
+fn publish_crate_uses_registry_token_and_locked_publish() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish = job(&js, "publish-crate").join("\n");
+    assert!(
+        publish.contains("secrets.CARGO_REGISTRY_TOKEN"),
+        "PASS needs publish-crate to use secrets.CARGO_REGISTRY_TOKEN"
+    );
+    assert!(
+        publish.contains("cargo publish --locked"),
+        "PASS needs publish-crate to run cargo publish --locked"
+    );
+    assert!(
+        publish.contains("CARGO_REGISTRY_TOKEN"),
+        "PASS needs publish-crate to pass CARGO_REGISTRY_TOKEN"
+    );
+}
+
+/// PASS: `publish-crate` permissions are exactly `contents: read`, not write.
+#[test]
+fn publish_crate_permissions_are_contents_read() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish_lines = job(&js, "publish-crate");
+    let job_perms = sig(&block_after(&publish_lines.join("\n"), 4, "permissions:"));
+    assert_eq!(
+        job_perms,
+        vec!["contents: read".to_string()],
+        "PASS needs publish-crate permissions: contents: read"
+    );
+    assert!(
+        !publish_lines.iter().any(|l| l.contains("contents: write")),
+        "PASS needs publish-crate not to request contents: write"
+    );
+}
+
+/// PASS: README documents the CARGO_REGISTRY_TOKEN secret and that
+/// release.yml publishes to crates.io after the GitHub Release succeeds.
+#[test]
+fn readme_documents_crates_io_publish() {
+    let readme = read("README.md");
+    for needle in ["CARGO_REGISTRY_TOKEN", "crates.io", "publish_crate", "v*"] {
+        assert!(
+            readme.contains(needle),
+            "PASS needs README to mention {needle}"
+        );
+    }
+}
+
 /// PASS: README documents prebuilt downloads, checksum verification,
 /// cargo binstall, and cargo install.
 #[test]
