@@ -1,6 +1,10 @@
 # Builds precompiled fi-token binaries for a release tag and attaches
-# them, with SHA256SUMS.txt, to the GitHub Release. Runs on v* tag pushes
-# and on manual dispatch (optionally naming the tag, to backfill a release).
+# them, with SHA256SUMS.txt, to the GitHub Release. After that GitHub
+# Release succeeds, publishes the crate to crates.io on v* tag pushes,
+# or on manual dispatch when publish_crate is true. Runs on v* tag
+# pushes and on manual dispatch (optionally naming the tag, to backfill
+# a release). Manual dispatch never publishes to crates.io unless
+# publish_crate is explicitly opted in.
 name: release
 
 on:
@@ -14,6 +18,11 @@ on:
         required: false
         default: ''
         type: string
+      publish_crate:
+        description: 'Publish the crate to crates.io after the GitHub Release succeeds. Default false so manual dispatch never publishes unless opted in.'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -186,3 +195,70 @@ jobs:
             gh release create "$TAG" fi-token-"$TAG"-* SHA256SUMS.txt --verify-tag --generate-notes --title "$TAG"
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name'
+
+  publish-crate:
+    name: publish-crate
+    needs: [resolve-tag, publish-release]
+    if: github.event_name == 'push' || inputs.publish_crate == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the toolchain. Keep only that channel, as ci.yml does.
+      - name: Use the pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            case "$t" in
+              "$pinned"-*) ;;
+              *) rustup toolchain uninstall "$t" ;;
+            esac
+          done
+          rustup toolchain list
+          rustc --version
+          cargo --version
+          rustc --version | grep -F "$pinned"
+
+      - name: Check Cargo.toml version matches the release tag
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version=$(awk '
+            $0 ~ /^\[package\]/ { in_pkg = 1; next }
+            $0 ~ /^\[/ { in_pkg = 0 }
+            in_pkg && $1 == "version" {
+              gsub(/"/, "", $3)
+              print $3
+              exit
+            }
+          ' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "Cargo.toml [package] version is missing" >&2
+            exit 1
+          fi
+          if [ "$TAG" != "v${version}" ]; then
+            printf 'Cargo.toml package version %s does not match release tag %s\n' "$version" "$TAG" >&2
+            exit 1
+          fi
+          printf 'Cargo.toml package version %s matches release tag %s\n' "$version" "$TAG"
+
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "CARGO_REGISTRY_TOKEN is empty or unset; refusing to publish" >&2
+            exit 1
+          fi
+          cargo publish --locked
