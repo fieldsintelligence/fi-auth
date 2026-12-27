@@ -198,7 +198,7 @@ pub fn install_from_template(
     let _ = writeln!(out, "     (defaults to the fi-token client)");
     let _ = writeln!(
         out,
-        "  2. In Goose, pick the \"Fields Intelligence\" provider and model fields-core (or fields-aux)."
+        "  2. In Goose, pick the \"Fields Intelligence\" provider and model fields-core (or fields-aux or fields-sec)."
     );
     Ok(dest)
 }
@@ -312,7 +312,9 @@ mod tests {
         assert_eq!(value["models"][0]["context_limit"], 262144);
         assert_eq!(value["models"][1]["name"], "fields-aux");
         assert_eq!(value["models"][1]["context_limit"], 262144);
-        assert_eq!(value["models"].as_array().unwrap().len(), 2);
+        assert_eq!(value["models"][2]["name"], "fields-sec");
+        assert_eq!(value["models"][2]["context_limit"], 262144);
+        assert_eq!(value["models"].as_array().unwrap().len(), 3);
     }
 
     #[test]

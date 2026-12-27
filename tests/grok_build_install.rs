@@ -5,7 +5,7 @@
 
 use fi_token::grok_build::{
     config_path, install, merge_config, parse_install_args, AUTH_PROVIDER, AUX_MODEL_ID,
-    AUX_MODEL_NAME, BASE_URL, CONTEXT_WINDOW, MODEL_ID, MODEL_NAME,
+    AUX_MODEL_NAME, BASE_URL, CONTEXT_WINDOW, MODEL_ID, MODEL_NAME, SEC_MODEL_ID, SEC_MODEL_NAME,
 };
 use fi_token::preflight::{Connector, Resolver};
 use std::collections::HashMap;
@@ -145,6 +145,26 @@ fn assert_fields_tables(doc: &DocumentMut, command: &str) {
         doc["model"]["fields-aux"]["context_window"].as_integer(),
         Some(CONTEXT_WINDOW)
     );
+    assert_eq!(
+        doc["model"]["fields-sec"]["model"].as_str(),
+        Some(SEC_MODEL_ID)
+    );
+    assert_eq!(
+        doc["model"]["fields-sec"]["base_url"].as_str(),
+        Some(BASE_URL)
+    );
+    assert_eq!(
+        doc["model"]["fields-sec"]["name"].as_str(),
+        Some(SEC_MODEL_NAME)
+    );
+    assert_eq!(
+        doc["model"]["fields-sec"]["auth_provider"].as_str(),
+        Some(AUTH_PROVIDER)
+    );
+    assert_eq!(
+        doc["model"]["fields-sec"]["context_window"].as_integer(),
+        Some(CONTEXT_WINDOW)
+    );
 }
 
 #[test]
@@ -175,7 +195,9 @@ fn fresh_install_creates_config_mode_0600_with_default() {
     let body = std::fs::read_to_string(&dest).unwrap();
     let core_at = body.find("[model.fields-core]").expect("fields-core table");
     let aux_at = body.find("[model.fields-aux]").expect("fields-aux table");
+    let sec_at = body.find("[model.fields-sec]").expect("fields-sec table");
     assert!(core_at < aux_at, "{body}");
+    assert!(aux_at < sec_at, "{body}");
     assert!(out.contains("login"), "{out}");
     assert!(out.contains("grok"), "{out}");
 }

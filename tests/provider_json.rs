@@ -77,11 +77,13 @@ fn gateway_and_model() {
     let p = provider();
     assert_eq!(p["base_url"], "https://ai.fieldsintelligence.com/v1");
     let models = p["models"].as_array().unwrap();
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
     assert_eq!(models[0]["name"], "fields-core");
     assert_eq!(models[0]["context_limit"], 262144);
     assert_eq!(models[1]["name"], "fields-aux");
     assert_eq!(models[1]["context_limit"], 262144);
+    assert_eq!(models[2]["name"], "fields-sec");
+    assert_eq!(models[2]["context_limit"], 262144);
     // Static list only: no /v1/models call before login.
     assert_eq!(p["dynamic_models"], false);
 }
