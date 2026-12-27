@@ -1,6 +1,6 @@
 //! Shared helpers for harness install commands.
 //!
-//! `goose install` and `grok install` both resolve an absolute
+//! `install goose` and `install grok` both resolve an absolute
 //! `fi-token` path, require an `https://` model `base_url`, run the same
 //! preflight checks, and write the target file atomically.
 

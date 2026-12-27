@@ -1,4 +1,4 @@
-//! The built `fi-token` binary and `fi-token goose install`, run as
+//! The built `fi-token` binary and `fi-token install goose`, run as
 //! child processes in throw-away directories.
 //!
 //! Hermetic: env is cleared; HOME / XDG dirs are temp dirs; the Secret
@@ -301,9 +301,9 @@ fn logout_never_touches_the_old_keychain_service() {
     println!("fi-token: logout left the old keychain service untouched");
 }
 
-// ------------------------------------------------------------- goose install
+// ------------------------------------------------------------- install goose
 
-/// Runs `fi-token goose install` with a fake `cargo` on PATH so a leftover
+/// Runs `fi-token install goose` with a fake `cargo` on PATH so a leftover
 /// shell-out would be visible. Preflight is forced to fail with a private
 /// issuer literal, so the test opens no sockets.
 fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String, Output) {
@@ -321,7 +321,7 @@ fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String,
     let home = t.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let mut c = Command::new(bin());
-    c.args(["goose", "install"])
+    c.args(["install", "goose"])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", fakebin.display()))
         .env("HOME", &home)
@@ -339,7 +339,7 @@ fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String,
     (t, log_text, out)
 }
 
-/// PASS: `fi-token goose install` does not invoke cargo, and a failed
+/// PASS: `fi-token install goose` does not invoke cargo, and a failed
 /// preflight does not write the provider file. The binary name stays
 /// `fi-token`.
 #[test]
@@ -348,11 +348,11 @@ fn goose_install_does_not_build_and_aborts_before_write() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         log.trim().is_empty(),
-        "PASS needs goose install not to invoke cargo; cargo log {log:?}; stderr {err}"
+        "PASS needs install goose not to invoke cargo; cargo log {log:?}; stderr {err}"
     );
     assert!(
         !out.status.success(),
-        "PASS needs preflight failure to abort goose install; stderr {err}"
+        "PASS needs preflight failure to abort install goose; stderr {err}"
     );
     let json = t
         .path()
@@ -379,6 +379,6 @@ fn goose_install_ignores_old_bin_dir_env() {
     let entries: Vec<_> = std::fs::read_dir(other.path()).unwrap().flatten().collect();
     assert!(
         entries.is_empty(),
-        "PASS needs goose install to ignore the old bin-dir env"
+        "PASS needs install goose to ignore the old bin-dir env"
     );
 }

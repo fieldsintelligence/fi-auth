@@ -1029,7 +1029,7 @@ fn goose_install_calls_preflight_and_does_not_reimplement_the_rule() {
     let shared = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));
     assert!(
         src.contains("run_install_preflight") || src.contains("preflight::run"),
-        "goose install must run preflight::run"
+        "install goose must run preflight::run"
     );
     assert!(
         shared.contains("preflight::run"),
@@ -1049,7 +1049,7 @@ fn grok_build_install_calls_preflight_and_does_not_reimplement_the_rule() {
     let shared = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));
     assert!(
         src.contains("run_install_preflight") || src.contains("preflight::run"),
-        "grok install must run preflight::run"
+        "install grok must run preflight::run"
     );
     assert!(
         shared.contains("preflight::run"),
