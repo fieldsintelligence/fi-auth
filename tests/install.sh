@@ -299,7 +299,10 @@ test_local_archive_install() {
 	assert_contains "$out" 'fi-token install goose' 'next step goose'
 	assert_contains "$out" 'is not on PATH' 'PATH guidance when install dir is absent from PATH'
 	assert_contains "$out" "$home/.zshrc" 'zsh rc file guidance'
-	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'PATH export one-liner'
+	assert_contains "$out" "source $home/.zshrc" 'tells the user how to reload the rc file'
+	[ -f "$home/.zshrc" ] || fail 'installer should create ~/.zshrc when it is missing'
+	grep -Fqx "export PATH=\"$install_dir:\$PATH\"" "$home/.zshrc" ||
+		fail 'installer should append the PATH export to ~/.zshrc'
 
 	# Atomic replace: a second install overwrites the binary and leaves no temp file.
 	make_stub_archive "$WORKDIR/releases/download/$PIN_TAG" "$PIN_TAG" x86_64-unknown-linux-gnu 'linux-x86-replaced'
@@ -322,6 +325,239 @@ test_local_archive_install() {
 	reout=$(cat "$WORKDIR/reinstall.out")
 	assert_not_contains "$reout" 'is not on PATH' 'no PATH guidance when install dir is already on PATH'
 	pass 'local archive install, 0755 mode, atomic replace, execution, and PATH guidance'
+}
+
+run_install() {
+	home=$1
+	install_dir=$2
+	shell_path=$3
+	path_value=$4
+	shift 4
+	# env(1) applies extra NAME=value operands after expansion. A bare
+	# "$@" assignment prefix would be treated as the command name.
+	env \
+		HOME="$home" \
+		PATH="$path_value" \
+		SHELL="$shell_path" \
+		FI_TOKEN_VERSION="$PIN_TAG" \
+		FI_TOKEN_OS=Linux \
+		FI_TOKEN_ARCH=x86_64 \
+		FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+		FI_TOKEN_INSTALL_DIR="$install_dir" \
+		"$@" \
+		sh "$INSTALL_SH"
+}
+
+count_export_lines() {
+	rc_file=$1
+	export_line=$2
+	if [ ! -f "$rc_file" ]; then
+		printf '0\n'
+		return 0
+	fi
+	grep -Fxc "$export_line" "$rc_file" || true
+}
+
+test_path_auto_appends_shell_rc_files() {
+	setup_release_tree
+	export_for() {
+		printf 'export PATH="%s:%s"\n' "$1" "\$PATH"
+	}
+
+	# zsh, missing ~/.zshrc
+	home="$WORKDIR/home-path-zsh"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-zsh-bin"
+	out=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin")
+	export_line=$(export_for "$install_dir")
+	[ -f "$home/.zshrc" ] || fail 'zsh install should create ~/.zshrc'
+	[ ! -e "$home/.bashrc" ] || fail 'zsh install must not create ~/.bashrc'
+	[ ! -e "$home/.profile" ] || fail 'zsh install must not create ~/.profile'
+	assert_eq "$(count_export_lines "$home/.zshrc" "$export_line")" '1' 'zsh rc contains one PATH export'
+	assert_contains "$out" 'is not on PATH' 'zsh install reports PATH miss'
+	assert_contains "$out" "$home/.zshrc" 'zsh install names ~/.zshrc'
+	assert_contains "$out" "source $home/.zshrc" 'zsh install tells the user to source ~/.zshrc'
+	assert_contains "$out" 'open a new terminal' 'zsh install mentions a new terminal'
+
+	# bash, missing ~/.bashrc
+	home="$WORKDIR/home-path-bash"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-bash-bin"
+	out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin")
+	export_line=$(export_for "$install_dir")
+	[ -f "$home/.bashrc" ] || fail 'bash install should create ~/.bashrc'
+	[ ! -e "$home/.zshrc" ] || fail 'bash install must not create ~/.zshrc'
+	[ ! -e "$home/.profile" ] || fail 'bash install must not create ~/.profile'
+	assert_eq "$(count_export_lines "$home/.bashrc" "$export_line")" '1' 'bash rc contains one PATH export'
+	assert_contains "$out" "$home/.bashrc" 'bash install names ~/.bashrc'
+	assert_contains "$out" "source $home/.bashrc" 'bash install tells the user to source ~/.bashrc'
+
+	# other shells, missing ~/.profile
+	home="$WORKDIR/home-path-profile"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-profile-bin"
+	out=$(run_install "$home" "$install_dir" /bin/sh "/usr/bin:/bin")
+	export_line=$(export_for "$install_dir")
+	[ -f "$home/.profile" ] || fail 'sh install should create ~/.profile'
+	[ ! -e "$home/.zshrc" ] || fail 'sh install must not create ~/.zshrc'
+	[ ! -e "$home/.bashrc" ] || fail 'sh install must not create ~/.bashrc'
+	assert_eq "$(count_export_lines "$home/.profile" "$export_line")" '1' 'profile contains one PATH export'
+	assert_contains "$out" "$home/.profile" 'sh install names ~/.profile'
+	assert_contains "$out" "source $home/.profile" 'sh install tells the user to source ~/.profile'
+
+	# default install dir uses the $HOME/.local/bin form
+	home="$WORKDIR/home-path-default"
+	mkdir -p "$home"
+	out=$(
+		HOME="$home" \
+			PATH="/usr/bin:/bin" \
+			SHELL="/bin/zsh" \
+			FI_TOKEN_VERSION="$PIN_TAG" \
+			FI_TOKEN_OS=Linux \
+			FI_TOKEN_ARCH=x86_64 \
+			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			sh "$INSTALL_SH"
+	)
+	# The installer writes a literal $HOME and $PATH, so keep the single quotes.
+	# shellcheck disable=SC2016
+	default_line='export PATH="$HOME/.local/bin:$PATH"'
+	[ -x "$home/.local/bin/fi-token" ] || fail 'default install should place the binary in ~/.local/bin'
+	# shellcheck disable=SC2016
+	assert_eq "$(count_export_lines "$home/.zshrc" "$default_line")" '1' 'default install writes the $HOME/.local/bin export'
+	assert_contains "$out" "$home/.local/bin" 'default install reports the default directory'
+	pass 'PATH is appended to ~/.zshrc, ~/.bashrc, and ~/.profile when the rc file is missing'
+}
+
+test_path_preserves_rc_without_trailing_newline() {
+	setup_release_tree
+	home="$WORKDIR/home-path-nonewline"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-nonewline-bin"
+	printf 'alias ll="ls -l"' >"$home/.zshrc"
+	run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin" >/dev/null
+	export_line=$(printf 'export PATH="%s:%s"\n' "$install_dir" "\$PATH")
+	got=$(cat "$home/.zshrc")
+	want=$(printf 'alias ll="ls -l"\n%s' "$export_line")
+	assert_eq "$got" "$want" 'existing rc content is kept and a separating newline is inserted'
+	# The file must end with a newline after the export line.
+	last=$(tail -c 1 "$home/.zshrc")
+	assert_eq "$last" '' 'updated rc file ends with a newline'
+	pass 'PATH append preserves an rc file that has no trailing newline'
+}
+
+test_path_append_is_idempotent() {
+	setup_release_tree
+	home="$WORKDIR/home-path-idempotent"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-idempotent-bin"
+	printf '# existing bashrc\n' >"$home/.bashrc"
+	run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin" >/dev/null
+	first=$(cat "$home/.bashrc")
+	out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin")
+	second=$(cat "$home/.bashrc")
+	export_line=$(printf 'export PATH="%s:%s"\n' "$install_dir" "\$PATH")
+	assert_eq "$second" "$first" 'second install leaves the rc file unchanged'
+	assert_eq "$(count_export_lines "$home/.bashrc" "$export_line")" '1' 'PATH export is not duplicated'
+	assert_contains "$out" 'already contains' 'second install reports that the export is already present'
+	assert_contains "$out" "$home/.bashrc" 'second install names the rc file'
+	assert_contains "$out" "source $home/.bashrc" 'second install tells the user to source the rc file'
+	assert_contains "$out" "$export_line" 'second install prints the export line for the current shell'
+	pass 'running the installer twice does not duplicate the PATH export'
+}
+
+test_path_no_modify_opt_out() {
+	setup_release_tree
+
+	# Existing rc file is left untouched.
+	home="$WORKDIR/home-path-optout-existing"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-optout-existing-bin"
+	printf '# keep me\n' >"$home/.zshrc"
+	before=$(cat "$home/.zshrc")
+	out=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin" FI_TOKEN_NO_MODIFY_PATH=1)
+	after=$(cat "$home/.zshrc")
+	assert_eq "$after" "$before" 'opt-out leaves an existing rc file untouched'
+	assert_contains "$out" 'is not on PATH' 'opt-out still reports the PATH miss'
+	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'opt-out prints the manual export line'
+	assert_contains "$out" "append that line to $home/.zshrc" 'opt-out prints persist instructions'
+	assert_not_contains "$out" 'Added ' 'opt-out does not claim to have updated the rc file'
+
+	# Missing rc file is not created.
+	home="$WORKDIR/home-path-optout-missing"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-optout-missing-bin"
+	out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin" FI_TOKEN_NO_MODIFY_PATH=1)
+	[ ! -e "$home/.bashrc" ] || fail 'opt-out must not create ~/.bashrc'
+	[ ! -e "$home/.zshrc" ] || fail 'opt-out must not create ~/.zshrc'
+	[ ! -e "$home/.profile" ] || fail 'opt-out must not create ~/.profile'
+	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'opt-out prints the manual export when the rc file is missing'
+	assert_contains "$out" "$home/.bashrc" 'opt-out names the bash rc file'
+	pass 'FI_TOKEN_NO_MODIFY_PATH=1 leaves the rc file untouched and prints manual instructions'
+}
+
+test_path_already_on_path_does_not_modify_rc() {
+	setup_release_tree
+	home="$WORKDIR/home-path-present"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-present-bin"
+	mkdir -p "$install_dir"
+	printf '# untouched\n' >"$home/.zshrc"
+	before=$(cat "$home/.zshrc")
+	out=$(run_install "$home" "$install_dir" /bin/zsh "$install_dir:/usr/bin:/bin")
+	after=$(cat "$home/.zshrc")
+	assert_eq "$after" "$before" 'rc file is unchanged when install dir is already on PATH'
+	assert_not_contains "$out" 'is not on PATH' 'no PATH guidance when install dir is already on PATH'
+
+	home="$WORKDIR/home-path-present-missing-rc"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-present-missing-rc-bin"
+	mkdir -p "$install_dir"
+	out=$(run_install "$home" "$install_dir" /bin/bash "$install_dir:/usr/bin:/bin")
+	[ ! -e "$home/.bashrc" ] || fail 'must not create ~/.bashrc when install dir is already on PATH'
+	assert_not_contains "$out" 'is not on PATH' 'no PATH guidance when install dir is already on PATH and rc is missing'
+	pass 'install dir already on PATH does not modify or create the rc file'
+}
+
+test_path_write_failure_falls_back() {
+	setup_release_tree
+	home="$WORKDIR/home-path-unwritable"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/path-unwritable-bin"
+	mkdir -p "$home/.zshrc"
+	if err=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin" 2>&1); then
+		out=$err
+	else
+		fail 'install should succeed even when the rc file cannot be written'
+	fi
+	[ -x "$install_dir/fi-token" ] || fail 'binary should still be installed when rc update fails'
+	assert_contains "$out" 'warning:' 'unwritable rc file prints a warning'
+	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'unwritable rc file falls back to manual instructions'
+	assert_contains "$out" "$home/.zshrc" 'fallback still names the rc file'
+	pass 'unwritable rc file warns and falls back to manual PATH instructions'
+}
+
+test_path_home_unset_falls_back() {
+	setup_release_tree
+	install_dir="$WORKDIR/path-nohome-bin"
+	if out=$(
+		env -u HOME \
+			PATH="/usr/bin:/bin" \
+			SHELL="/bin/zsh" \
+			FI_TOKEN_VERSION="$PIN_TAG" \
+			FI_TOKEN_OS=Linux \
+			FI_TOKEN_ARCH=x86_64 \
+			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_TOKEN_INSTALL_DIR="$install_dir" \
+			sh "$INSTALL_SH" 2>&1
+	); then
+		:
+	else
+		fail 'install should succeed when HOME is unset and FI_TOKEN_INSTALL_DIR is set'
+	fi
+	[ -x "$install_dir/fi-token" ] || fail 'binary should still be installed when HOME is unset'
+	assert_contains "$out" 'warning:' 'unset HOME prints a warning'
+	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'unset HOME falls back to manual instructions'
+	pass 'unset HOME warns and falls back to manual PATH instructions'
 }
 
 test_mapping_selects_archive() {
@@ -463,5 +699,12 @@ test_local_archive_install
 test_mapping_selects_archive
 test_install_checksum_mismatch_does_not_install
 test_latest_redirect
+test_path_auto_appends_shell_rc_files
+test_path_preserves_rc_without_trailing_newline
+test_path_append_is_idempotent
+test_path_no_modify_opt_out
+test_path_already_on_path_does_not_modify_rc
+test_path_write_failure_falls_back
+test_path_home_unset_falls_back
 
 printf 'all install.sh tests passed\n'
