@@ -18,8 +18,9 @@ fn read(rel: &str) -> String {
 #[test]
 fn install_sh_is_posix_sh_with_strict_mode() {
     let script = read("install.sh");
-    assert!(
-        script.starts_with("#!/bin/sh\n"),
+    assert_eq!(
+        script.lines().next(),
+        Some("#!/bin/sh"),
         "install.sh must start with #!/bin/sh"
     );
     assert!(
