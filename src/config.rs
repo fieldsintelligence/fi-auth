@@ -7,6 +7,7 @@ pub const ENV_ISSUER: &str = "FIELDS_OIDC_ISSUER";
 pub const ENV_CLIENT_ID: &str = "FIELDS_OIDC_CLIENT_ID";
 pub const ENV_SCOPE: &str = "FIELDS_OIDC_SCOPE";
 pub const ENV_PASSWORD_CHANGE_URL: &str = "FIELDS_PASSWORD_CHANGE_URL";
+pub const ENV_MFA_REGISTER_URL: &str = "FIELDS_MFA_REGISTER_URL";
 pub const ENV_CONFIG: &str = "FI_TOKEN_CONFIG";
 /// Built-in defaults; env vars and the config file override them.
 pub const DEFAULT_ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-token/";
@@ -26,6 +27,10 @@ pub struct OidcConfig {
     /// Explicit self-service password-change URL. When unset, `password`
     /// derives Authentik's default flow from an Authentik issuer.
     pub password_change_url: Option<String>,
+    /// Explicit WebAuthn / YubiKey enrollment URL. When unset, `mfa register`
+    /// derives Authentik's default authenticator setup flow from an
+    /// Authentik issuer.
+    pub mfa_register_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -35,6 +40,7 @@ pub struct ConfigFile {
     pub client_id: Option<String>,
     pub scope: Option<String>,
     pub password_change_url: Option<String>,
+    pub mfa_register_url: Option<String>,
 }
 
 fn absolute(v: Option<String>) -> Option<PathBuf> {
@@ -95,6 +101,8 @@ pub fn load(
         .unwrap_or_else(|| DEFAULT_SCOPE.to_string());
     let password_change_url = non_empty(env(ENV_PASSWORD_CHANGE_URL))
         .or_else(|| non_empty(from_file.password_change_url));
+    let mfa_register_url =
+        non_empty(env(ENV_MFA_REGISTER_URL)).or_else(|| non_empty(from_file.mfa_register_url));
 
     for (what, v) in [("issuer", &issuer), ("client ID", &client_id)] {
         if v.contains("REPLACE_WITH") {
@@ -105,21 +113,28 @@ pub fn load(
         .parse()
         .map_err(|e| format!("issuer is not a URL: {e}"))?;
     check_url_scheme(&url)?;
-    if let Some(raw) = &password_change_url {
-        if raw.contains("REPLACE_WITH") {
-            return Err("password_change_url is a REPLACE_WITH placeholder".into());
-        }
-        let change: url::Url = raw
-            .parse()
-            .map_err(|e| format!("password_change_url is not a URL: {e}"))?;
-        check_url_scheme(&change)?;
-    }
+    check_optional_url(password_change_url.as_deref(), "password_change_url")?;
+    check_optional_url(mfa_register_url.as_deref(), "mfa_register_url")?;
     Ok(OidcConfig {
         issuer,
         client_id,
         scope,
         password_change_url,
+        mfa_register_url,
     })
+}
+
+fn check_optional_url(raw: Option<&str>, what: &str) -> Result<(), String> {
+    let Some(raw) = raw else {
+        return Ok(());
+    };
+    if raw.contains("REPLACE_WITH") {
+        return Err(format!("{what} is a REPLACE_WITH placeholder"));
+    }
+    let url: url::Url = raw
+        .parse()
+        .map_err(|e| format!("{what} is not a URL: {e}"))?;
+    check_url_scheme(&url)
 }
 
 /// `https`, or `http` only for a loopback host (tests and local mocks).
@@ -222,6 +237,63 @@ mod tests {
         assert_eq!(
             cfg.password_change_url.as_deref(),
             Some("http://127.0.0.1/password")
+        );
+    }
+
+    #[test]
+    fn mfa_register_url_env_overrides_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"mfa_register_url":"https://idp.example/from-file"}"#,
+        )
+        .unwrap();
+        let from_file = load(env(&[]), Some(&path)).unwrap();
+        assert_eq!(
+            from_file.mfa_register_url.as_deref(),
+            Some("https://idp.example/from-file")
+        );
+        let from_env = load(
+            env(&[(ENV_MFA_REGISTER_URL, "https://idp.example/from-env")]),
+            Some(&path),
+        )
+        .unwrap();
+        assert_eq!(
+            from_env.mfa_register_url.as_deref(),
+            Some("https://idp.example/from-env")
+        );
+    }
+
+    #[test]
+    fn non_https_mfa_register_url_is_rejected() {
+        let err = load(
+            env(&[(ENV_MFA_REGISTER_URL, "http://idp.example/mfa")]),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("non-https") || err.contains("https"), "{err}");
+    }
+
+    #[test]
+    fn replace_with_mfa_register_url_is_rejected() {
+        let err = load(
+            env(&[(
+                ENV_MFA_REGISTER_URL,
+                "https://REPLACE_WITH_MFA_REGISTER_URL",
+            )]),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("REPLACE_WITH"), "{err}");
+    }
+
+    #[test]
+    fn loopback_http_mfa_register_url_is_allowed() {
+        let cfg = load(env(&[(ENV_MFA_REGISTER_URL, "http://127.0.0.1/mfa")]), None).unwrap();
+        assert_eq!(
+            cfg.mfa_register_url.as_deref(),
+            Some("http://127.0.0.1/mfa")
         );
     }
 }

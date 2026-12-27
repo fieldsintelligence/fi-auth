@@ -85,6 +85,7 @@ fn run_for(
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();

@@ -659,6 +659,7 @@ fn login_stops_before_discovery_and_the_browser_when_the_issuer_is_private() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
@@ -705,6 +706,7 @@ fn login_command_prints_one_preflight_line() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
@@ -762,6 +764,7 @@ fn login_preflights_a_different_token_host_after_discovery() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();

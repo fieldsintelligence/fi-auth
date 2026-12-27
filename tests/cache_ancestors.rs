@@ -103,6 +103,7 @@ fn login_refused(cache: &Path) -> Ran {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access tenant_id".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
@@ -215,6 +216,7 @@ fn login_accepts(cache: &Path) {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());

@@ -32,6 +32,7 @@ fn cfg(base: &str) -> OidcConfig {
         client_id: CLIENT_ID.into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     }
 }
 

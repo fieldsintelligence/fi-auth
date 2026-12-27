@@ -453,7 +453,7 @@ fn cli_grok_install_flags_are_documented() {
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(usage.contains("--set-default"), "{usage}");
     assert!(
-        usage.contains("usage: fi-token [print|login|logout|password|preflight|install|help]"),
+        usage.contains("usage: fi-token [print|login|logout|password|mfa|preflight|install|help]"),
         "{usage}"
     );
     assert!(!usage.contains("grok-build"), "{usage}");
