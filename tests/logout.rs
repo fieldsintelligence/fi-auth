@@ -123,6 +123,7 @@ fn cfg(base: &str) -> OidcConfig {
         issuer: format!("{base}/application/o/fields/"),
         client_id: CLIENT.into(),
         scope: "openid".into(),
+        password_change_url: None,
     }
 }
 
@@ -394,6 +395,7 @@ fn logout_revoke_network_failure_deletes_local_state_and_warns() {
         issuer: format!("http://127.0.0.1:{port}/application/o/fields/"),
         client_id: CLIENT.into(),
         scope: "openid".into(),
+        password_change_url: None,
     };
     let opener = Rec::ok();
     let mut err = Vec::new();

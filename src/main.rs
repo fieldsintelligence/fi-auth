@@ -1,17 +1,19 @@
 //! `fi-token [print]` prints a Fields Intelligence gateway access token.
 //! `fi-token login` signs a person in. `fi-token logout` forgets it.
+//! `fi-token password` opens the identity provider's password-change page.
 
 use fi_token::cache::{self, CachePathError, PrintError, PREFLIGHT_CACHE_EXIT};
 use fi_token::callback::Limits;
 use fi_token::preflight::{SystemConnector, SystemResolver};
 use fi_token::store::{self, KeyringStore};
 use fi_token::{
-    config, goose, grok_build, login, logout, now_unix, oidc, preflight, print, EXPIRY_MARGIN_SECS,
+    account, config, goose, grok_build, login, logout, now_unix, oidc, preflight, print,
+    EXPIRY_MARGIN_SECS,
 };
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: fi-token [print|login|logout|preflight|install|help]
+const USAGE: &str = "usage: fi-token [print|login|logout|password|preflight|install|help]
   print      (default) print an access token to stdout, refreshing it if needed,
              or fail with no output
   login      sign in with the browser (OIDC + PKCE S256)
@@ -23,6 +25,9 @@ const USAGE: &str = "usage: fi-token [print|login|logout|preflight|install|help]
              refresh token. Exit 0 if the local delete succeeded, even when
              the issuer revoke did not complete
              --local-only  delete only the local cache and keychain entry
+  password   open the identity provider's password-change page in the browser.
+             fi-token never reads or stores the password. After the change,
+             run fi-token login --fresh if the provider revoked the session
   preflight  [URL...]  check each host before use (default: the configured
              issuer). A mesh address is allowed only when TCP connects
   preflight --cache
@@ -130,6 +135,28 @@ fn login(fresh: bool) -> ExitCode {
         &SystemResolver,
         &SystemConnector,
         fresh,
+    );
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn password() -> ExitCode {
+    let cfg = match load_config() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("fi-token: password failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let ok = account::password_command(
+        &cfg,
+        &login::SystemBrowserOpener,
+        &SystemResolver,
+        &SystemConnector,
+        &mut std::io::stderr(),
     );
     if ok {
         ExitCode::SUCCESS
@@ -306,6 +333,11 @@ fn main() -> ExitCode {
         ["login", "--fresh"] => login(true),
         ["logout"] => logout(false),
         ["logout", "--local-only"] => logout(true),
+        ["password"] => password(),
+        ["password", ..] => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
         ["preflight", "--cache"] => preflight_cache(),
         ["preflight", "--cache", ..] => {
             eprintln!("{USAGE}");

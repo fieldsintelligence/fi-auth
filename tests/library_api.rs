@@ -70,6 +70,11 @@ fn env_names() {
         "environment variable name"
     );
     assert_eq!(
+        config::ENV_PASSWORD_CHANGE_URL,
+        "FIELDS_PASSWORD_CHANGE_URL",
+        "environment variable name"
+    );
+    assert_eq!(
         config::ENV_CONFIG,
         "FI_TOKEN_CONFIG",
         "PASS needs FI_TOKEN_CONFIG"

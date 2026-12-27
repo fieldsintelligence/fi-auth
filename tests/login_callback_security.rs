@@ -50,6 +50,7 @@ fn code_exchange_refuses_foreign_azp_and_stores_nothing() {
         issuer: format!("{}/application/o/fields/", server.base),
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
+        password_change_url: None,
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());

@@ -80,6 +80,7 @@ fn login_cmd(server: MockServer, cache: &Path, store: &MemoryStore, scope: &str)
         issuer: format!("{}/application/o/fields/", server.base),
         client_id: "synthetic-client".into(),
         scope: scope.into(),
+        password_change_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());

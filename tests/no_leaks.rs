@@ -84,6 +84,7 @@ fn run_for(
         issuer: format!("{}/application/o/fi-token/", server.base),
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
+        password_change_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();

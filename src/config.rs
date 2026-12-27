@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub const ENV_ISSUER: &str = "FIELDS_OIDC_ISSUER";
 pub const ENV_CLIENT_ID: &str = "FIELDS_OIDC_CLIENT_ID";
 pub const ENV_SCOPE: &str = "FIELDS_OIDC_SCOPE";
+pub const ENV_PASSWORD_CHANGE_URL: &str = "FIELDS_PASSWORD_CHANGE_URL";
 pub const ENV_CONFIG: &str = "FI_TOKEN_CONFIG";
 /// Built-in defaults; env vars and the config file override them.
 pub const DEFAULT_ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-token/";
@@ -22,6 +23,9 @@ pub struct OidcConfig {
     pub issuer: String,
     pub client_id: String,
     pub scope: String,
+    /// Explicit self-service password-change URL. When unset, `password`
+    /// derives Authentik's default flow from an Authentik issuer.
+    pub password_change_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -30,6 +34,7 @@ pub struct ConfigFile {
     pub issuer: Option<String>,
     pub client_id: Option<String>,
     pub scope: Option<String>,
+    pub password_change_url: Option<String>,
 }
 
 fn absolute(v: Option<String>) -> Option<PathBuf> {
@@ -88,6 +93,8 @@ pub fn load(
     let scope = non_empty(env(ENV_SCOPE))
         .or_else(|| non_empty(from_file.scope))
         .unwrap_or_else(|| DEFAULT_SCOPE.to_string());
+    let password_change_url = non_empty(env(ENV_PASSWORD_CHANGE_URL))
+        .or_else(|| non_empty(from_file.password_change_url));
 
     for (what, v) in [("issuer", &issuer), ("client ID", &client_id)] {
         if v.contains("REPLACE_WITH") {
@@ -98,10 +105,20 @@ pub fn load(
         .parse()
         .map_err(|e| format!("issuer is not a URL: {e}"))?;
     check_url_scheme(&url)?;
+    if let Some(raw) = &password_change_url {
+        if raw.contains("REPLACE_WITH") {
+            return Err("password_change_url is a REPLACE_WITH placeholder".into());
+        }
+        let change: url::Url = raw
+            .parse()
+            .map_err(|e| format!("password_change_url is not a URL: {e}"))?;
+        check_url_scheme(&change)?;
+    }
     Ok(OidcConfig {
         issuer,
         client_id,
         scope,
+        password_change_url,
     })
 }
 
@@ -123,5 +140,88 @@ pub fn check_url_scheme(url: &url::Url) -> Result<(), String> {
             }
         }
         other => Err(format!("unsupported URL scheme {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let v: Vec<(String, String)> = vars
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        move |k| v.iter().find(|(n, _)| n == k).map(|(_, x)| x.clone())
+    }
+
+    #[test]
+    fn password_change_url_env_overrides_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"password_change_url":"https://idp.example/from-file"}"#,
+        )
+        .unwrap();
+        let from_file = load(env(&[]), Some(&path)).unwrap();
+        assert_eq!(
+            from_file.password_change_url.as_deref(),
+            Some("https://idp.example/from-file")
+        );
+        let from_env = load(
+            env(&[(ENV_PASSWORD_CHANGE_URL, "https://idp.example/from-env")]),
+            Some(&path),
+        )
+        .unwrap();
+        assert_eq!(
+            from_env.password_change_url.as_deref(),
+            Some("https://idp.example/from-env")
+        );
+    }
+
+    #[test]
+    fn unknown_config_fields_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, r#"{"not_a_field":"x"}"#).unwrap();
+        assert!(load(env(&[]), Some(Path::new(&path))).is_err());
+    }
+
+    #[test]
+    fn non_https_password_change_url_is_rejected() {
+        let err = load(
+            env(&[(ENV_PASSWORD_CHANGE_URL, "http://idp.example/password")]),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("non-https") || err.contains("https"), "{err}");
+    }
+
+    #[test]
+    fn replace_with_password_change_url_is_rejected() {
+        let err = load(
+            env(&[(
+                ENV_PASSWORD_CHANGE_URL,
+                "https://REPLACE_WITH_PASSWORD_CHANGE_URL",
+            )]),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("REPLACE_WITH"), "{err}");
+    }
+
+    #[test]
+    fn loopback_http_password_change_url_is_allowed() {
+        let cfg = load(
+            env(&[(ENV_PASSWORD_CHANGE_URL, "http://127.0.0.1/password")]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.password_change_url.as_deref(),
+            Some("http://127.0.0.1/password")
+        );
     }
 }

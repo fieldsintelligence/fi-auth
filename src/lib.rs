@@ -20,6 +20,10 @@
 //!   and the keychain entry. `--local-only` deletes only the local state.
 //!   The cache file holds the access token, its expiry, and the ID token
 //!   when the issuer sent one. The refresh token stays in the keychain.
+//! - `password` opens the identity provider's self-service password-change
+//!   page in the browser. The CLI never prompts for, reads, or stores a
+//!   password. After the change, run `login --fresh` if the provider
+//!   revoked the current session.
 //! - `preflight` checks that a host resolves to a public address (or a
 //!   reachable Fields mesh address) before login or install uses it.
 //!   `preflight --cache` checks only the cache path (no keychain, no
@@ -33,6 +37,7 @@
 //!   provider into `~/.grok/config.toml` without clobbering the user's
 //!   other grok-build settings.
 
+pub mod account;
 pub mod cache;
 pub mod callback;
 pub mod config;
