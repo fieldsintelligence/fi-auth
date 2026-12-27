@@ -8,6 +8,10 @@
 #                         latest GitHub Release tag is resolved by following
 #                         the /releases/latest redirect.
 #   FI_TOKEN_INSTALL_DIR  Destination directory (default: $HOME/.local/bin).
+#   FI_TOKEN_NO_MODIFY_PATH
+#                         When set to 1, do not edit a shell profile if the
+#                         install directory is not on PATH. The installer
+#                         prints the export line instead.
 #
 # Test seams (production defaults stay in force when these are unset):
 #   FI_TOKEN_OS, FI_TOKEN_ARCH, FI_TOKEN_DOWNLOAD_BASE, FI_TOKEN_LATEST_URL
@@ -274,6 +278,115 @@ path_export_line() {
 	fi
 }
 
+warn() {
+	printf 'fi-token install: warning: %s\n' "$1" >&2
+}
+
+print_manual_path_instructions() {
+	dir=$1
+	rc_file=$2
+	export_line=$3
+	printf '\n%s is not on PATH.\n' "$dir"
+	printf 'Add it for this shell and future sessions:\n\n'
+	printf '  %s\n\n' "$export_line"
+	if [ -n "$rc_file" ]; then
+		printf 'To persist it, append that line to %s\n' "$rc_file"
+	else
+		printf 'To persist it, append that line to your shell profile.\n'
+	fi
+}
+
+# Append the PATH export line to the shell rc file.
+# Returns 0 if the line was appended, 2 if it was already present, and 1
+# if the rc file could not be read or written.
+persist_path_in_rc() {
+	rc_file=$1
+	export_line=$2
+
+	if [ -e "$rc_file" ] && [ ! -f "$rc_file" ]; then
+		return 1
+	fi
+
+	if [ -f "$rc_file" ]; then
+		grep_status=0
+		grep -Fqx "$export_line" "$rc_file" || grep_status=$?
+		if [ "$grep_status" -eq 0 ]; then
+			return 2
+		fi
+		if [ "$grep_status" -ne 1 ]; then
+			return 1
+		fi
+	elif ! : >>"$rc_file"; then
+		return 1
+	fi
+
+	if [ -s "$rc_file" ]; then
+		if ! command -v tail >/dev/null 2>&1; then
+			return 1
+		fi
+		# Command substitution strips a trailing newline, so an empty
+		# result means the last byte was a newline.
+		if ! last=$(tail -c 1 "$rc_file"); then
+			return 1
+		fi
+		if [ -n "$last" ]; then
+			if ! printf '\n' >>"$rc_file"; then
+				return 1
+			fi
+		fi
+	fi
+
+	if ! printf '%s\n' "$export_line" >>"$rc_file"; then
+		return 1
+	fi
+	return 0
+}
+
+ensure_path_configured() {
+	dir=$1
+	export_line=$(path_export_line "$dir")
+	rc_file=''
+
+	if [ "${FI_TOKEN_NO_MODIFY_PATH:-}" = 1 ]; then
+		if [ -n "${HOME:-}" ]; then
+			rc_file=$(shell_rc_file)
+		fi
+		print_manual_path_instructions "$dir" "$rc_file" "$export_line"
+		return 0
+	fi
+
+	if [ -z "${HOME:-}" ]; then
+		warn 'HOME is not set; cannot update a shell profile'
+		print_manual_path_instructions "$dir" '' "$export_line"
+		return 0
+	fi
+
+	rc_file=$(shell_rc_file)
+	persist_status=0
+	persist_path_in_rc "$rc_file" "$export_line" || persist_status=$?
+	case $persist_status in
+	0)
+		printf '\n%s is not on PATH.\n' "$dir"
+		printf 'Added %s to %s\n' "$dir" "$rc_file"
+		printf 'Reload your shell to use fi-token in this session:\n\n'
+		printf '  source %s\n\n' "$rc_file"
+		printf 'or open a new terminal.\n'
+		;;
+	2)
+		printf '\n%s is not on PATH.\n' "$dir"
+		printf '%s already contains the PATH export for %s\n' "$rc_file" "$dir"
+		printf 'Activate it in this shell:\n\n'
+		printf '  source %s\n\n' "$rc_file"
+		printf 'or:\n\n'
+		printf '  %s\n' "$export_line"
+		;;
+	*)
+		warn "could not update $rc_file"
+		print_manual_path_instructions "$dir" "$rc_file" "$export_line"
+		;;
+	esac
+}
+
 install_binary() {
 	src=$1
 	dest_dir=$2
@@ -335,11 +448,7 @@ main() {
 	printf 'Installed fi-token %s to %s/fi-token\n' "$tag" "$install_dir"
 
 	if ! path_contains_dir "$install_dir"; then
-		rc_file=$(shell_rc_file)
-		printf '\n%s is not on PATH.\n' "$install_dir"
-		printf 'Add it for this shell and future sessions:\n\n'
-		printf '  %s\n\n' "$(path_export_line "$install_dir")"
-		printf 'To persist it, append that line to %s\n' "$rc_file"
+		ensure_path_configured "$install_dir"
 	fi
 
 	printf '\nNext steps:\n'

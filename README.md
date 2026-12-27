@@ -23,14 +23,20 @@ That script detects the OS and CPU, downloads the matching
 `fi-token-<tag>-<target>.tar.gz` from
 [GitHub Releases](https://github.com/fieldsintelligence/fi-token/releases),
 checks it against `SHA256SUMS.txt`, and installs `fi-token` to
-`$HOME/.local/bin`. Pin a release or choose another directory with:
+`$HOME/.local/bin`. If that directory is not on `PATH`, the installer
+appends an `export PATH=...` line to your shell profile: `$HOME/.zshrc`
+for zsh, `$HOME/.bashrc` for bash, and `$HOME/.profile` otherwise. Open a
+new terminal, or `source` that file, so the current shell can find
+`fi-token`. Pin a release or choose another directory with:
 
 ```sh
 FI_TOKEN_VERSION=v0.2.0 FI_TOKEN_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://fieldsintelligence.com/install/fi-token.sh)"
 ```
 
-Or export those variables before the `curl | sh` pipeline.
+Or export those variables before the `curl | sh` pipeline. To leave your
+shell profile unchanged, set `FI_TOKEN_NO_MODIFY_PATH=1`; the installer
+then prints the `export PATH=...` line for you to add yourself.
 
 On Windows, install the latest release with Windows PowerShell 5.1 or
 PowerShell 7:
