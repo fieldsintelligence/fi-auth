@@ -176,6 +176,22 @@ jobs:
           cache-shared-key: fi-token-windows
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Check install.ps1
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          $path = Join-Path $PWD 'install.ps1'
+          [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+          if ($null -ne $parseErrors -and $parseErrors.Count -gt 0) {
+            $parseErrors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
+          pwsh -NoProfile -File tests/install.ps1
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
       - name: Clippy
         shell: pwsh
         run: cargo clippy --all-targets --locked -- -D warnings

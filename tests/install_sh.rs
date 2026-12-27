@@ -87,11 +87,13 @@ fn readme_documents_curl_installer() {
     let readme = read("README.md");
     for needle in [
         "curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh",
+        "irm https://fieldsintelligence.com/install/fi-token.ps1 | iex",
         "FI_TOKEN_VERSION",
         "FI_TOKEN_INSTALL_DIR",
         "https://github.com/fieldsintelligence/fi-token/releases",
         "x86_64-pc-windows-msvc",
         ".zip",
+        r"%LOCALAPPDATA%\Programs\fi-token\bin",
     ] {
         assert!(
             readme.contains(needle),

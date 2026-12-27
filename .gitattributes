@@ -1,2 +1,4 @@
-# Keep POSIX shell scripts on LF even when Git checks out with CRLF.
+# Keep POSIX shell scripts and PowerShell scripts on LF even when Git
+# checks out with CRLF.
 *.sh text eol=lf
+*.ps1 text eol=lf

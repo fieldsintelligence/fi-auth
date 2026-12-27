@@ -32,14 +32,33 @@ FI_TOKEN_VERSION=v0.2.0 FI_TOKEN_INSTALL_DIR="$HOME/bin" \
 
 Or export those variables before the `curl | sh` pipeline.
 
+On Windows, install the latest release with Windows PowerShell 5.1 or
+PowerShell 7:
+
+```powershell
+irm https://fieldsintelligence.com/install/fi-token.ps1 | iex
+```
+
+That script downloads `fi-token-<tag>-x86_64-pc-windows-msvc.zip` from
+GitHub Releases, checks it against `SHA256SUMS.txt`, and installs
+`fi-token.exe` to `%LOCALAPPDATA%\Programs\fi-token\bin`
+(`Join-Path $env:LOCALAPPDATA 'Programs\fi-token\bin'`). If
+`LOCALAPPDATA` is unset, the destination is `$HOME\.local\bin`. Pin a
+release or choose another directory with:
+
+```powershell
+$env:FI_TOKEN_VERSION = "v0.3.0"
+$env:FI_TOKEN_INSTALL_DIR = "$env:LOCALAPPDATA\Programs\fi-token\bin"
+irm https://fieldsintelligence.com/install/fi-token.ps1 | iex
+```
+
 If you prefer to unpack a release yourself, download the archive for your
 platform from GitHub Releases and check it against `SHA256SUMS.txt` from
 the same release. Archives are named `fi-token-<tag>-<target>` and hold
 `fi-token` (or `fi-token.exe` on Windows), `LICENSE`, and `README.md` at
 the archive root. Windows uses the `.zip`
-`fi-token-<tag>-x86_64-pc-windows-msvc.zip`; the curl installer is for
-macOS and Linux only. Checksums, `cargo binstall`, and `cargo install`
-are under [Reference: Install](#install-1).
+`fi-token-<tag>-x86_64-pc-windows-msvc.zip`. Checksums, `cargo binstall`,
+and `cargo install` are under [Reference: Install](#install-1).
 
 ## How it works
 
