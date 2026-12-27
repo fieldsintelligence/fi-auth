@@ -1,6 +1,6 @@
 //! Install the Fields Intelligence custom provider for Goose.
 //!
-//! `fi-token goose install` writes [`PROVIDER_FILE`] into Goose's config
+//! `fi-token install goose` writes [`PROVIDER_FILE`] into Goose's config
 //! directory. The `fi-token` binary is already built or installed; this
 //! module does not invoke `cargo`, `install`, or `sed`.
 //!
@@ -68,6 +68,23 @@ pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, Strin
 /// `<goose_config>/custom_providers/custom_fields_gateway.json`.
 pub fn provider_destination(goose_config: &Path) -> PathBuf {
     goose_config.join("custom_providers").join(PROVIDER_FILE)
+}
+
+/// Flags for `install goose`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstallArgs<'a> {
+    pub bin: Option<&'a str>,
+}
+
+/// Parse flags after `install goose`. Only `--bin PATH` is accepted.
+/// Unknown flags or extra arguments are rejected. An empty `--bin` value
+/// is kept so [`resolve_bin`] can reject it.
+pub fn parse_install_args<'a>(args: &'a [&'a str]) -> Option<InstallArgs<'a>> {
+    match args {
+        [] => Some(InstallArgs { bin: None }),
+        ["--bin", path] => Some(InstallArgs { bin: Some(path) }),
+        _ => None,
+    }
 }
 
 /// Absolute path written into `auth.command`.
@@ -309,6 +326,35 @@ mod tests {
         ] {
             let err = require_https_base_url(bad).unwrap_err();
             assert!(err.contains("https://"), "{err}");
+        }
+    }
+
+    #[test]
+    fn parse_install_args_accepts_bin() {
+        assert_eq!(parse_install_args(&[]), Some(InstallArgs { bin: None }));
+        assert_eq!(
+            parse_install_args(&["--bin", "/opt/fi-token"]),
+            Some(InstallArgs {
+                bin: Some("/opt/fi-token")
+            })
+        );
+        assert_eq!(
+            parse_install_args(&["--bin", ""]),
+            Some(InstallArgs { bin: Some("") })
+        );
+    }
+
+    #[test]
+    fn parse_install_args_rejects_bad_flags() {
+        for args in [
+            vec!["--bin"],
+            vec!["--unknown"],
+            vec!["--bin", "/a", "extra"],
+            vec!["-b", "/a"],
+            vec!["--set-default"],
+            vec!["--bin", "/a", "--bin", "/b"],
+        ] {
+            assert!(parse_install_args(&args).is_none(), "{args:?}");
         }
     }
 

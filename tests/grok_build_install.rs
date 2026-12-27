@@ -1,4 +1,4 @@
-//! grok install: TOML merge, atomic write, preflight abort, CLI.
+//! install grok: TOML merge, atomic write, preflight abort, CLI.
 //!
 //! Fakes only: no DNS, no TCP, no real personal data.
 #![cfg(unix)]
@@ -427,11 +427,11 @@ fn cli_grok_install_flags_are_documented() {
     let help = bin_cmd(&["help"]).output().unwrap();
     assert!(help.status.success());
     let usage = String::from_utf8(help.stderr).unwrap();
-    assert!(usage.contains("grok install"), "{usage}");
+    assert!(usage.contains("install grok"), "{usage}");
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(usage.contains("--set-default"), "{usage}");
     assert!(
-        usage.contains("usage: fi-token [print|login|logout|preflight|goose|grok|help]"),
+        usage.contains("usage: fi-token [print|login|logout|preflight|install|help]"),
         "{usage}"
     );
     assert!(!usage.contains("grok-build"), "{usage}");
@@ -440,25 +440,25 @@ fn cli_grok_install_flags_are_documented() {
 #[test]
 fn cli_invalid_grok_flags_exit_2() {
     for args in [
-        vec!["grok"],
-        vec!["grok", "install", "--bin"],
-        vec!["grok", "install", "--unknown"],
-        vec!["grok", "install", "--bin", "/abs/fi-token", "extra"],
-        vec!["grok", "uninstall"],
-        vec!["grok", "install", "-b", "/abs/fi-token"],
-        vec!["grok", "install", "--set-default", "--set-default"],
+        vec!["install", "grok", "--bin"],
+        vec!["install", "grok", "--unknown"],
+        vec!["install", "grok", "--bin", "/abs/fi-token", "extra"],
+        vec!["install", "grok", "-b", "/abs/fi-token"],
+        vec!["install", "grok", "--set-default", "--set-default"],
         vec![
-            "grok",
             "install",
+            "grok",
             "--bin",
             "/a/fi-token",
             "--bin",
             "/b/fi-token",
         ],
-        vec!["grok", "install", "--bin", ""],
+        vec!["install", "grok", "--bin", ""],
         vec!["grok-build"],
         vec!["grok-build", "install"],
         vec!["unknown"],
+        vec!["install"],
+        vec!["install", "unknown"],
     ] {
         let out = bin_cmd(&args).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -469,14 +469,33 @@ fn cli_invalid_grok_flags_exit_2() {
 }
 
 #[test]
+fn cli_old_grok_install_points_to_install_grok() {
+    for args in [
+        vec!["grok"],
+        vec!["grok", "install"],
+        vec!["grok", "install", "--bin", "/abs/fi-token"],
+        vec!["grok", "uninstall"],
+    ] {
+        let out = bin_cmd(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("use 'fi-token install grok' instead"),
+            "{args:?}: {err}"
+        );
+    }
+}
+
+#[test]
 fn cli_flag_order_is_accepted() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
-        vec!["grok", "install"],
-        vec!["grok", "install", "--bin", "/abs/fi-token"],
-        vec!["grok", "install", "--set-default"],
-        vec!["grok", "install", "--bin", "/abs/fi-token", "--set-default"],
-        vec!["grok", "install", "--set-default", "--bin", "/abs/fi-token"],
+        vec!["install", "grok"],
+        vec!["install", "grok", "--bin", "/abs/fi-token"],
+        vec!["install", "grok", "--set-default"],
+        vec!["install", "grok", "--bin", "/abs/fi-token", "--set-default"],
+        vec!["install", "grok", "--set-default", "--bin", "/abs/fi-token"],
     ] {
         let out = bin_cmd(&args)
             .env("HOME", dir.path())
@@ -498,7 +517,7 @@ fn cli_flag_order_is_accepted() {
 #[test]
 fn cli_relative_bin_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin_cmd(&["grok", "install", "--bin", "relative/fi-token"])
+    let out = bin_cmd(&["install", "grok", "--bin", "relative/fi-token"])
         .env("HOME", dir.path())
         .output()
         .unwrap();
@@ -512,7 +531,7 @@ fn cli_relative_bin_is_rejected() {
 fn cli_preflight_failure_does_not_write() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join(".grok/config.toml");
-    let out = bin_cmd(&["grok", "install"])
+    let out = bin_cmd(&["install", "grok"])
         .env("HOME", dir.path())
         .env(
             "FIELDS_OIDC_ISSUER",
@@ -530,12 +549,12 @@ fn cli_preflight_failure_does_not_write() {
 
 #[test]
 fn cli_missing_or_relative_home_fails_clearly() {
-    let missing = bin_cmd(&["grok", "install"]).output().unwrap();
+    let missing = bin_cmd(&["install", "grok"]).output().unwrap();
     assert!(!missing.status.success());
     let err = String::from_utf8(missing.stderr).unwrap();
     assert!(err.contains("HOME"), "{err}");
 
-    let relative = bin_cmd(&["grok", "install"])
+    let relative = bin_cmd(&["install", "grok"])
         .env("HOME", "not-absolute")
         .output()
         .unwrap();

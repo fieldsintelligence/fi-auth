@@ -26,10 +26,10 @@
 //!   network) and exits [`cache::PREFLIGHT_CACHE_EXIT`] when it is not
 //!   usable. `print` does not resolve a host: Goose calls it on the hot
 //!   path, and a fresh cache is a local file read.
-//! - `goose install` writes the Fields Intelligence custom provider file
+//! - `install goose` writes the Fields Intelligence custom provider file
 //!   into Goose's config directory, with `auth.command` set to this
 //!   binary's absolute path.
-//! - `grok install` merges the Fields Intelligence models and auth
+//! - `install grok` merges the Fields Intelligence models and auth
 //!   provider into `~/.grok/config.toml` without clobbering the user's
 //!   other grok-build settings.
 

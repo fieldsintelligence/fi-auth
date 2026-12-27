@@ -114,10 +114,10 @@ write the provider file with:
 
 ```sh
 cargo build --release --locked
-./target/release/fi-token goose install
+./target/release/fi-token install goose
 ```
 
-`goose install` copies the provider file into goose's `custom_providers`
+`install goose` copies the provider file into goose's `custom_providers`
 directory. It rewrites `auth.command` to the absolute path of the running
 binary (`std::env::current_exe()`), or to `--bin PATH` when that flag is
 set, because goose runs that command without a shell (no `~` or `$VAR`
@@ -152,10 +152,10 @@ merge the Fields models with:
 
 ```sh
 cargo build --release --locked
-./target/release/fi-token grok install
+./target/release/fi-token install grok
 ```
 
-`grok install` writes `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). It upserts:
+`install grok` writes `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). It upserts:
 
 ```toml
 [auth_provider.fields]
@@ -243,7 +243,7 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-token [print|login|logout|preflight|goose|grok|help]
+usage: fi-token [print|login|logout|preflight|install|help]
 ```
 
 `print` is the default.
@@ -257,8 +257,8 @@ usage: fi-token [print|login|logout|preflight|goose|grok|help]
 | `fi-token logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
 | `fi-token preflight [URL...]` | Check that each host is a public address, or a Fields mesh address that accepts a TCP connection. With no URLs, check the configured issuer. `login` runs the same check before discovery. |
 | `fi-token preflight --cache` | Check only that the token cache path is usable. No keychain and no network. Exit 0 when the path is usable. Exit 5 when it is not, with one stderr line and no token. |
-| `fi-token goose install` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
-| `fi-token grok install` | Merge the Fields Intelligence models (`fields-core` and `fields-aux`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-token` path into `[auth_provider.fields].command`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
+| `fi-token install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
+| `fi-token install grok` | Merge the Fields Intelligence models (`fields-core` and `fields-aux`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-token` path into `[auth_provider.fields].command`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
 | `fi-token help` | Print the usage text. `-h` and `--help` do the same. |
 
 `login` opens the system browser to `http://127.0.0.1:8765/start` (`open`
@@ -356,7 +356,7 @@ The issuer must be an `https` URL, or `http` only for a loopback host
 | `FIELDS_OIDC_SCOPE` | Override the OIDC scope. |
 | `XDG_CONFIG_HOME` | Config directory root when it is an absolute path. A relative value is ignored. |
 | `XDG_CACHE_HOME` | Cache directory root when it is an absolute path. A relative value is ignored, as the XDG base directory spec says. |
-| `GOOSE_PATH_ROOT` | Honoured by `fi-token goose install` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
+| `GOOSE_PATH_ROOT` | Honoured by `fi-token install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
 
 
 ### Paths
@@ -370,7 +370,7 @@ The issuer must be an `https` URL, or `http` only for a loopback host
 | Redirect / listen | `http://127.0.0.1:8765/callback`, listener `127.0.0.1:8765` only |
 | HTTP User-Agent | `fi-token/<version>` |
 | Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\Block\goose\config\custom_providers\custom_fields_gateway.json` on Windows, else `$HOME/.config/goose/custom_providers/custom_fields_gateway.json`. Mode `0600` on Unix. |
-| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-token grok install`. Shared with the user's other grok-build settings. |
+| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-token install grok`. Shared with the user's other grok-build settings. |
 
 The cache check accepts an existing regular file and leaves its bytes and
 mode alone. `print` still refuses a group- or world-accessible file when

@@ -261,10 +261,10 @@ fn goose_install_is_native_rust() {
     );
     assert!(
         !t.contains("cargo build") && !t.contains("sed "),
-        "PASS needs goose install not to shell out to cargo or sed"
+        "PASS needs install goose not to shell out to cargo or sed"
     );
     assert!(
         !t.contains("other-client"),
-        "PASS needs goose install not to name a foreign client id"
+        "PASS needs install goose not to name a foreign client id"
     );
 }

@@ -11,7 +11,7 @@ use fi_token::{
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: fi-token [print|login|logout|preflight|goose|grok|help]
+const USAGE: &str = "usage: fi-token [print|login|logout|preflight|install|help]
   print      (default) print an access token to stdout, refreshing it if needed,
              or fail with no output
   login      sign in with the browser (OIDC + PKCE S256)
@@ -28,17 +28,17 @@ const USAGE: &str = "usage: fi-token [print|login|logout|preflight|goose|grok|he
   preflight --cache
              check that the token cache path is usable. No keychain and no
              network. Exit 5 when the path cannot be used
-  goose install
-             write the Goose custom provider file for Fields Intelligence.
-             --bin PATH  absolute path of the fi-token binary to put in
-                         auth.command (default: this executable)
-  grok install
+  install grok
              merge the Fields Intelligence models and auth provider into
              ~/.grok/config.toml without clobbering other settings.
              --bin PATH  absolute path of the fi-token binary to put in
                          [auth_provider.fields].command (default: this executable)
              --set-default  set [models].default to fields-core even when
-                            another default is already configured";
+                            another default is already configured
+  install goose
+             write the Goose custom provider file for Fields Intelligence.
+             --bin PATH  absolute path of the fi-token binary to put in
+                         auth.command (default: this executable)";
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok()
@@ -312,21 +312,36 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         ["preflight", rest @ ..] => preflight_cmd(rest),
-        ["goose", "install"] => goose_install(None),
-        ["goose", "install", "--bin", path] => goose_install(Some(path)),
-        ["goose", ..] => {
+        ["install"] => {
+            eprintln!("fi-token: install requires a harness: grok or goose");
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
-        ["grok", "install", rest @ ..] => match grok_build::parse_install_args(rest) {
+        ["install", "grok", rest @ ..] => match grok_build::parse_install_args(rest) {
             Some(parsed) => grok_build_install(parsed.bin, parsed.set_default),
             None => {
                 eprintln!("{USAGE}");
                 ExitCode::from(2)
             }
         },
-        ["grok", ..] => {
+        ["install", "goose", rest @ ..] => match goose::parse_install_args(rest) {
+            Some(parsed) => goose_install(parsed.bin),
+            None => {
+                eprintln!("{USAGE}");
+                ExitCode::from(2)
+            }
+        },
+        ["install", target, ..] => {
+            eprintln!("fi-token: unknown install target '{target}'; use grok or goose");
             eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        ["goose", ..] => {
+            eprintln!("fi-token: use 'fi-token install goose' instead");
+            ExitCode::from(2)
+        }
+        ["grok", ..] => {
+            eprintln!("fi-token: use 'fi-token install grok' instead");
             ExitCode::from(2)
         }
         ["help" | "-h" | "--help"] => {
