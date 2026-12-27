@@ -19,6 +19,7 @@ fn cfg(issuer: &str, password_change_url: Option<&str>) -> OidcConfig {
         client_id: "fi-token".into(),
         scope: "openid".into(),
         password_change_url: password_change_url.map(str::to_string),
+        mfa_register_url: None,
     }
 }
 

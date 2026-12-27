@@ -210,6 +210,7 @@ fn store_probe_runs_before_discovery() {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -263,6 +264,7 @@ fn bad_cache_path_does_not_probe_the_store() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());

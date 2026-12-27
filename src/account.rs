@@ -1,7 +1,8 @@
 //! Identity-provider self-service flows opened in the system browser.
 //!
-//! `fi-token` never prompts for, reads, or stores a password. Commands such
-//! as `password` resolve a provider URL, preflight the host, and open the
+//! `fi-token` never prompts for, reads, or stores a password, and it never
+//! talks to a hardware security key. Commands such as `password` and
+//! `mfa register` resolve a provider URL, preflight the host, and open the
 //! browser. Later self-service commands can reuse [`open_self_service_flow`].
 
 use crate::config::{check_url_scheme, OidcConfig};
@@ -13,8 +14,14 @@ use url::Url;
 /// Authentik's default password-change flow path on the issuer origin.
 pub const AUTHENTIK_PASSWORD_CHANGE_PATH: &str = "/if/flow/default-password-change/";
 
+/// Authentik's default WebAuthn authenticator setup flow path on the issuer origin.
+pub const AUTHENTIK_MFA_REGISTER_PATH: &str = "/if/flow/default-authenticator-webauthn-setup/";
+
 /// Printed after the password-change page is opened or shown.
 pub const PASSWORD_CHANGE_GUIDANCE: &str = "fi-token: if the identity provider revokes active sessions after a password change, run fi-token login --fresh to refresh local tokens";
+
+/// Printed after the WebAuthn enrollment page is opened or shown.
+pub const MFA_REGISTER_GUIDANCE: &str = "fi-token: insert and touch your YubiKey when prompted in the browser, then verify 2FA by running fi-token login --fresh";
 
 /// Resolve the password-change URL from config, or from an Authentik issuer.
 ///
@@ -27,9 +34,28 @@ pub fn resolve_password_change_url(cfg: &OidcConfig) -> Result<Url, String> {
     if let Some(raw) = cfg.password_change_url.as_deref() {
         return parse_checked_url(raw, "password_change_url");
     }
-    derive_authentik_password_change_url(&cfg.issuer).ok_or_else(|| {
+    derive_authentik_flow_url(&cfg.issuer, AUTHENTIK_PASSWORD_CHANGE_PATH).ok_or_else(|| {
         format!(
             "cannot derive a password-change URL from issuer {}; set FIELDS_PASSWORD_CHANGE_URL or password_change_url in config.json",
+            cfg.issuer
+        )
+    })
+}
+
+/// Resolve the WebAuthn enrollment URL from config, or from an Authentik issuer.
+///
+/// An explicit `mfa_register_url` wins. Otherwise an Authentik OIDC issuer
+/// (`<origin>/application/o/<slug>/`, with or without the trailing slash)
+/// maps to `<origin>/if/flow/default-authenticator-webauthn-setup/`. Any
+/// other issuer needs `FIELDS_MFA_REGISTER_URL` or `mfa_register_url` in
+/// `config.json`.
+pub fn resolve_mfa_register_url(cfg: &OidcConfig) -> Result<Url, String> {
+    if let Some(raw) = cfg.mfa_register_url.as_deref() {
+        return parse_checked_url(raw, "mfa_register_url");
+    }
+    derive_authentik_flow_url(&cfg.issuer, AUTHENTIK_MFA_REGISTER_PATH).ok_or_else(|| {
+        format!(
+            "cannot derive a WebAuthn enrollment URL from issuer {}; set FIELDS_MFA_REGISTER_URL or mfa_register_url in config.json",
             cfg.issuer
         )
     })
@@ -43,12 +69,12 @@ fn parse_checked_url(raw: &str, what: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn derive_authentik_password_change_url(issuer: &str) -> Option<Url> {
+fn derive_authentik_flow_url(issuer: &str, path: &str) -> Option<Url> {
     let mut url: Url = issuer.parse().ok()?;
     if !is_authentik_issuer_path(url.path()) {
         return None;
     }
-    url.set_path(AUTHENTIK_PASSWORD_CHANGE_PATH);
+    url.set_path(path);
     url.set_query(None);
     url.set_fragment(None);
     check_url_scheme(&url).ok()?;
@@ -134,6 +160,43 @@ pub fn password_command(
     }
 }
 
+/// The whole `mfa register` subcommand as `main` runs it. Messages go to
+/// `err`. Returns true on success. Stdout is unused.
+pub fn mfa_register_command(
+    cfg: &OidcConfig,
+    opener: &dyn BrowserOpener,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    err: &mut dyn Write,
+) -> bool {
+    let url = match resolve_mfa_register_url(cfg) {
+        Ok(url) => url,
+        Err(e) => {
+            let _ = writeln!(err, "fi-token: mfa register failed: {e}");
+            return false;
+        }
+    };
+    match open_self_service_flow(
+        &url,
+        "register your YubiKey",
+        MFA_REGISTER_GUIDANCE,
+        opener,
+        resolver,
+        connector,
+        err,
+    ) {
+        Ok(()) => true,
+        Err(e) if e.starts_with("fi-token: ") => {
+            let _ = writeln!(err, "{e}");
+            false
+        }
+        Err(e) => {
+            let _ = writeln!(err, "fi-token: mfa register failed: {e}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +211,17 @@ mod tests {
             client_id: "fi-token".into(),
             scope: "openid".into(),
             password_change_url: password_change_url.map(str::to_string),
+            mfa_register_url: None,
+        }
+    }
+
+    fn mfa_cfg(issuer: &str, mfa_register_url: Option<&str>) -> OidcConfig {
+        OidcConfig {
+            issuer: issuer.into(),
+            client_id: "fi-token".into(),
+            scope: "openid".into(),
+            password_change_url: None,
+            mfa_register_url: mfa_register_url.map(str::to_string),
         }
     }
 
@@ -350,6 +424,151 @@ mod tests {
         assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
         assert!(
             !stderr.contains("opening your browser to change your password"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn mfa_authentik_issuer_with_trailing_slash() {
+        let url = resolve_mfa_register_url(&mfa_cfg(
+            "https://ai.fieldsintelligence.com/application/o/fi-token/",
+            None,
+        ))
+        .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://ai.fieldsintelligence.com/if/flow/default-authenticator-webauthn-setup/"
+        );
+    }
+
+    #[test]
+    fn mfa_authentik_issuer_without_trailing_slash() {
+        let url =
+            resolve_mfa_register_url(&mfa_cfg("https://idp.example/application/o/fi-token", None))
+                .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://idp.example/if/flow/default-authenticator-webauthn-setup/"
+        );
+    }
+
+    #[test]
+    fn mfa_authentik_issuer_keeps_custom_port() {
+        let url = resolve_mfa_register_url(&mfa_cfg(
+            "https://idp.example:8443/application/o/fi-token/",
+            None,
+        ))
+        .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://idp.example:8443/if/flow/default-authenticator-webauthn-setup/"
+        );
+    }
+
+    #[test]
+    fn mfa_non_authentik_issuer_asks_for_override() {
+        let err = resolve_mfa_register_url(&mfa_cfg(
+            "https://login.microsoftonline.com/tenant/v2.0",
+            None,
+        ))
+        .unwrap_err();
+        assert!(err.contains("FIELDS_MFA_REGISTER_URL"), "{err}");
+        assert!(err.contains("mfa_register_url"), "{err}");
+    }
+
+    #[test]
+    fn mfa_explicit_override_beats_authentik_issuer() {
+        let url = resolve_mfa_register_url(&mfa_cfg(
+            "https://idp.example/application/o/fi-token/",
+            Some("https://idp.example/custom/webauthn"),
+        ))
+        .unwrap();
+        assert_eq!(url.as_str(), "https://idp.example/custom/webauthn");
+    }
+
+    #[test]
+    fn mfa_loopback_http_override_is_allowed() {
+        let url = resolve_mfa_register_url(&mfa_cfg(
+            "https://login.microsoftonline.com/tenant/v2.0",
+            Some("http://127.0.0.1:9/mfa"),
+        ))
+        .unwrap();
+        assert_eq!(url.as_str(), "http://127.0.0.1:9/mfa");
+    }
+
+    #[test]
+    fn mfa_preflight_failure_does_not_open_the_browser() {
+        let opener = Rec::ok();
+        let mut err = Vec::new();
+        let ok = mfa_register_command(
+            &mfa_cfg("https://idp.example/application/o/fi-token/", None),
+            &opener,
+            &PrivateResolver,
+            &NoConnector,
+            &mut err,
+        );
+        let stderr = String::from_utf8(err).unwrap();
+        assert!(!ok, "{stderr}");
+        assert!(opener.urls().is_empty(), "{:?}", opener.urls());
+        assert!(stderr.contains("private or mesh"), "{stderr}");
+        assert!(!stderr.contains("login --fresh"), "{stderr}");
+    }
+
+    #[test]
+    fn mfa_opener_success_prints_guidance_and_leaves_stdout_unused() {
+        let opener = Rec::ok();
+        let mut err = Vec::new();
+        let ok = mfa_register_command(
+            &mfa_cfg("https://idp.example/application/o/fi-token/", None),
+            &opener,
+            &PublicResolver,
+            &NoConnector,
+            &mut err,
+        );
+        let stderr = String::from_utf8(err).unwrap();
+        assert!(ok, "{stderr}");
+        assert_eq!(
+            opener.urls(),
+            vec!["https://idp.example/if/flow/default-authenticator-webauthn-setup/"]
+        );
+        assert!(
+            stderr.contains("opening your browser to register your YubiKey"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("touch your YubiKey"), "{stderr}");
+        assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+        assert!(
+            stderr.contains("https://idp.example/if/flow/default-authenticator-webauthn-setup/"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn mfa_opener_failure_prints_the_fallback_url() {
+        let opener = Rec::fail();
+        let mut err = Vec::new();
+        let ok = mfa_register_command(
+            &mfa_cfg("https://idp.example/application/o/fi-token/", None),
+            &opener,
+            &PublicResolver,
+            &NoConnector,
+            &mut err,
+        );
+        let stderr = String::from_utf8(err).unwrap();
+        assert!(ok, "{stderr}");
+        assert_eq!(opener.urls().len(), 1);
+        assert!(
+            stderr.contains("open this link in your browser to register your YubiKey"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("https://idp.example/if/flow/default-authenticator-webauthn-setup/"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("touch your YubiKey"), "{stderr}");
+        assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+        assert!(
+            !stderr.contains("opening your browser to register your YubiKey"),
             "{stderr}"
         );
     }

@@ -1,6 +1,7 @@
 //! `fi-token [print]` prints a Fields Intelligence gateway access token.
 //! `fi-token login` signs a person in. `fi-token logout` forgets it.
 //! `fi-token password` opens the identity provider's password-change page.
+//! `fi-token mfa register` opens the WebAuthn enrollment page.
 
 use fi_token::cache::{self, CachePathError, PrintError, PREFLIGHT_CACHE_EXIT};
 use fi_token::callback::Limits;
@@ -13,7 +14,7 @@ use fi_token::{
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: fi-token [print|login|logout|password|preflight|install|help]
+const USAGE: &str = "usage: fi-token [print|login|logout|password|mfa|preflight|install|help]
   print      (default) print an access token to stdout, refreshing it if needed,
              or fail with no output
   login      sign in with the browser (OIDC + PKCE S256)
@@ -28,6 +29,10 @@ const USAGE: &str = "usage: fi-token [print|login|logout|password|preflight|inst
   password   open the identity provider's password-change page in the browser.
              fi-token never reads or stores the password. After the change,
              run fi-token login --fresh if the provider revoked the session
+  mfa register
+             open the identity provider's WebAuthn enrollment page in the
+             browser. Insert and touch your YubiKey when prompted, then
+             run fi-token login --fresh to verify 2FA
   preflight  [URL...]  check each host before use (default: the configured
              issuer). A mesh address is allowed only when TCP connects
   preflight --cache
@@ -152,6 +157,28 @@ fn password() -> ExitCode {
         }
     };
     let ok = account::password_command(
+        &cfg,
+        &login::SystemBrowserOpener,
+        &SystemResolver,
+        &SystemConnector,
+        &mut std::io::stderr(),
+    );
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn mfa_register() -> ExitCode {
+    let cfg = match load_config() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("fi-token: mfa register failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let ok = account::mfa_register_command(
         &cfg,
         &login::SystemBrowserOpener,
         &SystemResolver,
@@ -335,6 +362,21 @@ fn main() -> ExitCode {
         ["logout", "--local-only"] => logout(true),
         ["password"] => password(),
         ["password", ..] => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        ["mfa"] => {
+            eprintln!("fi-token: mfa requires a subcommand: register");
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        ["mfa", "register"] => mfa_register(),
+        ["mfa", "register", ..] => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        ["mfa", target, ..] => {
+            eprintln!("fi-token: unknown mfa subcommand '{target}'; use register");
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }

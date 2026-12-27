@@ -100,6 +100,7 @@ fn run_against(server: MockServer, cache: &Path) -> Ran {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access tenant_id".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
@@ -253,6 +254,7 @@ fn pre_existing_private_parent_is_not_chmodded() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
@@ -349,6 +351,7 @@ fn symlink_cache_path_does_not_follow_into_the_sentinel() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());

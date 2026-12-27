@@ -281,7 +281,7 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-token [print|login|logout|password|preflight|install|help]
+usage: fi-token [print|login|logout|password|mfa|preflight|install|help]
 ```
 
 `print` is the default.
@@ -294,6 +294,7 @@ usage: fi-token [print|login|logout|password|preflight|install|help]
 | `fi-token logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
 | `fi-token logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
 | `fi-token password` | Open the identity provider's self-service password-change page in the browser. `fi-token` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-token login --fresh` if the provider revoked the current session. |
+| `fi-token mfa register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-token` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-token login --fresh` to verify 2FA. |
 | `fi-token preflight [URL...]` | Check that each host is a public address, or a Fields mesh address that accepts a TCP connection. With no URLs, check the configured issuer. `login` runs the same check before discovery. |
 | `fi-token preflight --cache` | Check only that the token cache path is usable. No keychain and no network. Exit 0 when the path is usable. Exit 5 when it is not, with one stderr line and no token. |
 | `fi-token install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
@@ -363,6 +364,18 @@ stderr. Stdout stays empty. After a successful password change, some
 providers revoke active sessions and refresh tokens; run
 `fi-token login --fresh` to sign in again and refresh the local tokens.
 
+`mfa register` never talks to the YubiKey itself. WebAuthn enrollment is
+bound to the identity provider's origin, so the command resolves an
+enrollment URL, runs the same host preflight as `login`, and opens that URL
+in the system browser. An explicit `FIELDS_MFA_REGISTER_URL` or
+`mfa_register_url` in `config.json` is used when set. Otherwise, an
+Authentik issuer of the form `<origin>/application/o/<slug>/` (trailing
+slash optional) maps to
+`<origin>/if/flow/default-authenticator-webauthn-setup/`. Other identity
+providers need the override. If the browser cannot be opened, `mfa register`
+prints the URL on stderr. Stdout stays empty. Insert and touch the YubiKey
+when the browser prompts, then run `fi-token login --fresh` to verify 2FA.
+
 `print` does not resolve the issuer. If a cached access token is present,
 well formed, private, and still valid for at least 60 seconds, `print`
 writes it and does not open the keychain. Otherwise it tries one refresh,
@@ -397,8 +410,13 @@ Optional `password_change_url` sets the self-service password-change page
 used by `fi-token password`. When it is absent, an Authentik issuer derives
 that page; other issuers need the field or `FIELDS_PASSWORD_CHANGE_URL`.
 
-The issuer and any configured `password_change_url` must be an `https` URL,
-or `http` only for a loopback host (tests and local mocks).
+Optional `mfa_register_url` sets the WebAuthn enrollment page used by
+`fi-token mfa register`. When it is absent, an Authentik issuer derives
+that page; other issuers need the field or `FIELDS_MFA_REGISTER_URL`.
+
+The issuer and any configured `password_change_url` or `mfa_register_url`
+must be an `https` URL, or `http` only for a loopback host (tests and local
+mocks).
 
 ### Environment variables
 
@@ -410,6 +428,7 @@ or `http` only for a loopback host (tests and local mocks).
 | `FIELDS_OIDC_CLIENT_ID` | Override the client id. |
 | `FIELDS_OIDC_SCOPE` | Override the OIDC scope. |
 | `FIELDS_PASSWORD_CHANGE_URL` | Override the password-change URL used by `fi-token password`. |
+| `FIELDS_MFA_REGISTER_URL` | Override the WebAuthn enrollment URL used by `fi-token mfa register`. |
 | `XDG_CONFIG_HOME` | Config directory root when it is an absolute path. A relative value is ignored. |
 | `XDG_CACHE_HOME` | Cache directory root when it is an absolute path. A relative value is ignored, as the XDG base directory spec says. |
 | `GOOSE_PATH_ROOT` | Honoured by `fi-token install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |

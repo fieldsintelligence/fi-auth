@@ -84,6 +84,7 @@ fn login_with_scope(
         client_id: "synthetic-client".into(),
         scope: scope.to_string(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
@@ -234,6 +235,7 @@ fn login_with_keychain_down_does_not_keep_an_issued_refresh_token() {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
@@ -291,6 +293,7 @@ fn login_with_forged_state_writes_nothing() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("token.json");
@@ -336,6 +339,7 @@ fn login_fails_closed_when_discovery_lacks_s256() {
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("token.json");
@@ -411,6 +415,7 @@ fn login_opens_the_start_url_once_and_does_not_print_it() {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let store = MemoryStore::default();
     let listener = callback_listener();
@@ -476,6 +481,7 @@ fn login_prints_the_start_url_when_the_opener_fails_and_still_completes() {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let store = MemoryStore::default();
     let listener = callback_listener();
@@ -571,6 +577,7 @@ fn login_fresh_sends_prompt_login() {
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
+        mfa_register_url: None,
     };
     let listener = callback_listener();
     let redirect = format!("http://{}/callback", listener.local_addr().unwrap());

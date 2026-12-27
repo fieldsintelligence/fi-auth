@@ -24,6 +24,9 @@
 //!   page in the browser. The CLI never prompts for, reads, or stores a
 //!   password. After the change, run `login --fresh` if the provider
 //!   revoked the current session.
+//! - `mfa register` opens the identity provider's WebAuthn enrollment page
+//!   in the browser so a YubiKey can be registered. The CLI never talks to
+//!   the key. After enrollment, run `login --fresh` to verify 2FA.
 //! - `preflight` checks that a host resolves to a public address (or a
 //!   reachable Fields mesh address) before login or install uses it.
 //!   `preflight --cache` checks only the cache path (no keychain, no

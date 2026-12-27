@@ -23,6 +23,7 @@ fn env_only() {
     assert_eq!(c.client_id, "synthetic-client");
     assert_eq!(c.scope, DEFAULT_SCOPE);
     assert_eq!(c.password_change_url, None);
+    assert_eq!(c.mfa_register_url, None);
 }
 
 #[test]
@@ -237,6 +238,82 @@ fn loopback_http_password_change_url_is_allowed() {
         )
         .unwrap();
         assert_eq!(c.password_change_url.as_deref(), Some(url));
+    }
+}
+
+#[test]
+fn mfa_register_url_env_beats_file() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("config.json");
+    std::fs::write(
+        &p,
+        r#"{"issuer":"https://idp.example/application/o/a/","client_id":"from-file","mfa_register_url":"https://idp.example/from-file"}"#,
+    )
+    .unwrap();
+    let c = load(env(&[]), Some(&p)).unwrap();
+    assert_eq!(
+        c.mfa_register_url.as_deref(),
+        Some("https://idp.example/from-file")
+    );
+    let c = load(
+        env(&[(ENV_MFA_REGISTER_URL, "https://idp.example/from-env")]),
+        Some(&p),
+    )
+    .unwrap();
+    assert_eq!(
+        c.mfa_register_url.as_deref(),
+        Some("https://idp.example/from-env")
+    );
+}
+
+#[test]
+fn unknown_mfa_field_is_still_rejected() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("config.json");
+    std::fs::write(&p, r#"{"mfa_register_uri":"https://idp.example/x"}"#).unwrap();
+    assert!(load(env(&[]), Some(&p)).is_err());
+}
+
+#[test]
+fn insecure_mfa_register_url_is_refused() {
+    let e = env(&[
+        (ENV_ISSUER, "https://idp.example/application/o/a/"),
+        (ENV_CLIENT_ID, "x"),
+        (ENV_MFA_REGISTER_URL, "http://idp.example/mfa"),
+    ]);
+    assert!(load(e, None).is_err());
+}
+
+#[test]
+fn placeholder_mfa_register_url_is_refused() {
+    let e = env(&[
+        (ENV_ISSUER, "https://idp.example/application/o/a/"),
+        (ENV_CLIENT_ID, "x"),
+        (
+            ENV_MFA_REGISTER_URL,
+            "https://REPLACE_WITH_MFA_REGISTER_URL",
+        ),
+    ]);
+    assert!(load(e, None).is_err());
+}
+
+#[test]
+fn loopback_http_mfa_register_url_is_allowed() {
+    for url in [
+        "http://127.0.0.1:9/mfa",
+        "http://localhost:9/mfa",
+        "http://[::1]:9/mfa",
+    ] {
+        let c = load(
+            env(&[
+                (ENV_ISSUER, "https://idp.example/application/o/a/"),
+                (ENV_CLIENT_ID, "x"),
+                (ENV_MFA_REGISTER_URL, url),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(c.mfa_register_url.as_deref(), Some(url));
     }
 }
 
