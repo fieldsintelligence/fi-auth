@@ -22,6 +22,7 @@ fn env_only() {
     assert_eq!(c.issuer, "https://idp.example/application/o/fields/");
     assert_eq!(c.client_id, "synthetic-client");
     assert_eq!(c.scope, DEFAULT_SCOPE);
+    assert_eq!(c.password_change_url, None);
 }
 
 #[test]
@@ -160,6 +161,82 @@ fn config_path_resolution() {
                     .join("config.json")
             )
         );
+    }
+}
+
+#[test]
+fn password_change_url_env_beats_file() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("config.json");
+    std::fs::write(
+        &p,
+        r#"{"issuer":"https://idp.example/application/o/a/","client_id":"from-file","password_change_url":"https://idp.example/from-file"}"#,
+    )
+    .unwrap();
+    let c = load(env(&[]), Some(&p)).unwrap();
+    assert_eq!(
+        c.password_change_url.as_deref(),
+        Some("https://idp.example/from-file")
+    );
+    let c = load(
+        env(&[(ENV_PASSWORD_CHANGE_URL, "https://idp.example/from-env")]),
+        Some(&p),
+    )
+    .unwrap();
+    assert_eq!(
+        c.password_change_url.as_deref(),
+        Some("https://idp.example/from-env")
+    );
+}
+
+#[test]
+fn unknown_password_field_is_still_rejected() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("config.json");
+    std::fs::write(&p, r#"{"password_change_uri":"https://idp.example/x"}"#).unwrap();
+    assert!(load(env(&[]), Some(&p)).is_err());
+}
+
+#[test]
+fn insecure_password_change_url_is_refused() {
+    let e = env(&[
+        (ENV_ISSUER, "https://idp.example/application/o/a/"),
+        (ENV_CLIENT_ID, "x"),
+        (ENV_PASSWORD_CHANGE_URL, "http://idp.example/password"),
+    ]);
+    assert!(load(e, None).is_err());
+}
+
+#[test]
+fn placeholder_password_change_url_is_refused() {
+    let e = env(&[
+        (ENV_ISSUER, "https://idp.example/application/o/a/"),
+        (ENV_CLIENT_ID, "x"),
+        (
+            ENV_PASSWORD_CHANGE_URL,
+            "https://REPLACE_WITH_PASSWORD_CHANGE_URL",
+        ),
+    ]);
+    assert!(load(e, None).is_err());
+}
+
+#[test]
+fn loopback_http_password_change_url_is_allowed() {
+    for url in [
+        "http://127.0.0.1:9/password",
+        "http://localhost:9/password",
+        "http://[::1]:9/password",
+    ] {
+        let c = load(
+            env(&[
+                (ENV_ISSUER, "https://idp.example/application/o/a/"),
+                (ENV_CLIENT_ID, "x"),
+                (ENV_PASSWORD_CHANGE_URL, url),
+            ]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(c.password_change_url.as_deref(), Some(url));
     }
 }
 

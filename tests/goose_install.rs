@@ -277,7 +277,7 @@ fn cli_goose_install_and_bin_are_accepted_flags() {
     assert!(usage.contains("install goose"), "{usage}");
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(
-        usage.contains("usage: fi-token [print|login|logout|preflight|install|help]"),
+        usage.contains("usage: fi-token [print|login|logout|password|preflight|install|help]"),
         "{usage}"
     );
 }

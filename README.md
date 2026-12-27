@@ -281,7 +281,7 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-token [print|login|logout|preflight|install|help]
+usage: fi-token [print|login|logout|password|preflight|install|help]
 ```
 
 `print` is the default.
@@ -293,6 +293,7 @@ usage: fi-token [print|login|logout|preflight|install|help]
 | `fi-token print` | Print an access token to stdout, refreshing it if needed, or fail with no token on stdout. |
 | `fi-token logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
 | `fi-token logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
+| `fi-token password` | Open the identity provider's self-service password-change page in the browser. `fi-token` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-token login --fresh` if the provider revoked the current session. |
 | `fi-token preflight [URL...]` | Check that each host is a public address, or a Fields mesh address that accepts a TCP connection. With no URLs, check the configured issuer. `login` runs the same check before discovery. |
 | `fi-token preflight --cache` | Check only that the token cache path is usable. No keychain and no network. Exit 0 when the path is usable. Exit 5 when it is not, with one stderr line and no token. |
 | `fi-token install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
@@ -350,6 +351,18 @@ logout still deletes the local state, prints
 `fi-token: warning: issuer revoke did not complete: ...` on stderr, and
 exits 0. `fi-token logout --local-only` skips the issuer and the browser.
 
+`password` never handles the password itself. It resolves a password-change
+URL, runs the same host preflight as `login`, and opens that URL in the
+system browser (`open` on macOS, `xdg-open` on Linux, `cmd /c start` on
+Windows). An explicit `FIELDS_PASSWORD_CHANGE_URL` or `password_change_url`
+in `config.json` is used when set. Otherwise, an Authentik issuer of the
+form `<origin>/application/o/<slug>/` (trailing slash optional) maps to
+`<origin>/if/flow/default-password-change/`. Other identity providers need
+the override. If the browser cannot be opened, `password` prints the URL on
+stderr. Stdout stays empty. After a successful password change, some
+providers revoke active sessions and refresh tokens; run
+`fi-token login --fresh` to sign in again and refresh the local tokens.
+
 `print` does not resolve the issuer. If a cached access token is present,
 well formed, private, and still valid for at least 60 seconds, `print`
 writes it and does not open the keychain. Otherwise it tries one refresh,
@@ -380,8 +393,12 @@ overrides the built-in defaults. Unknown fields are rejected. See
 }
 ```
 
-The issuer must be an `https` URL, or `http` only for a loopback host
-(tests and local mocks).
+Optional `password_change_url` sets the self-service password-change page
+used by `fi-token password`. When it is absent, an Authentik issuer derives
+that page; other issuers need the field or `FIELDS_PASSWORD_CHANGE_URL`.
+
+The issuer and any configured `password_change_url` must be an `https` URL,
+or `http` only for a loopback host (tests and local mocks).
 
 ### Environment variables
 
@@ -392,6 +409,7 @@ The issuer must be an `https` URL, or `http` only for a loopback host
 | `FIELDS_OIDC_ISSUER` | Override the issuer URL. |
 | `FIELDS_OIDC_CLIENT_ID` | Override the client id. |
 | `FIELDS_OIDC_SCOPE` | Override the OIDC scope. |
+| `FIELDS_PASSWORD_CHANGE_URL` | Override the password-change URL used by `fi-token password`. |
 | `XDG_CONFIG_HOME` | Config directory root when it is an absolute path. A relative value is ignored. |
 | `XDG_CACHE_HOME` | Cache directory root when it is an absolute path. A relative value is ignored, as the XDG base directory spec says. |
 | `GOOSE_PATH_ROOT` | Honoured by `fi-token install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |

@@ -31,6 +31,7 @@ fn cfg(base: &str) -> OidcConfig {
         issuer: format!("{base}{ISSUER_PATH}"),
         client_id: CLIENT_ID.into(),
         scope: "openid offline_access".into(),
+        password_change_url: None,
     }
 }
 
