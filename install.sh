@@ -488,8 +488,8 @@ main() {
 
 	printf '\nNext steps:\n'
 	printf '  fi-auth login\n'
-	printf '  fi-auth install grok\n'
-	printf '  fi-auth install goose\n'
+	printf '  fi-auth --install grok\n'
+	printf '  fi-auth --install goose\n'
 }
 
 if [ "${FI_AUTH_INSTALL_LIB:-}" != 1 ]; then

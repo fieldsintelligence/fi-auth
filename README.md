@@ -174,10 +174,10 @@ write the provider file with:
 
 ```sh
 cargo build --release --locked
-./target/release/fi-auth install goose
+./target/release/fi-auth --install goose
 ```
 
-`install goose` copies the provider file into goose's `custom_providers`
+`--install goose` copies the provider file into goose's `custom_providers`
 directory. It rewrites `auth.command` to the absolute path of the running
 binary (`std::env::current_exe()`), or to `--bin PATH` when that flag is
 set, because goose runs that command without a shell (no `~` or `$VAR`
@@ -212,10 +212,10 @@ merge the Fields models with:
 
 ```sh
 cargo build --release --locked
-./target/release/fi-auth install grok
+./target/release/fi-auth --install grok
 ```
 
-`install grok` writes `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). It upserts:
+`--install grok` writes `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). It upserts:
 
 ```toml
 [auth_provider.fields]
@@ -310,7 +310,7 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-auth [--token] [login|logout|password|mfa|install|help]
+usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]
 ```
 
 Running `fi-auth` with no arguments prints this help and exits 0.
@@ -324,8 +324,8 @@ Running `fi-auth` with no arguments prints this help and exits 0.
 | `fi-auth logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
 | `fi-auth password` | Open the identity provider's self-service password-change page in the browser. `fi-auth` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-auth login --fresh` if the provider revoked the current session. |
 | `fi-auth mfa register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-auth login --fresh` to verify 2FA. |
-| `fi-auth install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path and `auth.args` to `--token`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
-| `fi-auth install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-auth` path into `[auth_provider.fields].command` and `args = ["--token"]`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
+| `fi-auth --install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path and `auth.args` to `--token`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
+| `fi-auth --install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-auth` path into `[auth_provider.fields].command` and `args = ["--token"]`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
 | `fi-auth help` | Print the usage text. `-h` and `--help` do the same. Running `fi-auth` with no arguments does the same. |
 | `fi-auth --version` | Print `fi-auth` and the package version. `-V` does the same. |
 
@@ -463,7 +463,7 @@ mocks).
 | `FIELDS_MFA_REGISTER_URL` | Override the WebAuthn enrollment URL used by `fi-auth mfa register`. |
 | `XDG_CONFIG_HOME` | Config directory root when it is an absolute path. A relative value is ignored. |
 | `XDG_CACHE_HOME` | Cache directory root when it is an absolute path. A relative value is ignored, as the XDG base directory spec says. |
-| `GOOSE_PATH_ROOT` | Honoured by `fi-auth install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
+| `GOOSE_PATH_ROOT` | Honoured by `fi-auth --install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
 
 
 ### Paths
@@ -477,7 +477,7 @@ mocks).
 | Redirect / listen | `http://127.0.0.1:8765/callback`, listener `127.0.0.1:8765` only |
 | HTTP User-Agent | `fi-auth/<version>` |
 | Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\Block\goose\config\custom_providers\custom_fields_gateway.json` on Windows, else `$HOME/.config/goose/custom_providers/custom_fields_gateway.json`. Mode `0600` on Unix. |
-| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-auth install grok`. Shared with the user's other grok-build settings. |
+| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-auth --install grok`. Shared with the user's other grok-build settings. |
 
 The cache check accepts an existing regular file and leaves its bytes and
 mode alone. `--token` still refuses a group- or world-accessible file when

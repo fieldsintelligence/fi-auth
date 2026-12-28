@@ -1,6 +1,6 @@
 //! Install the Fields Intelligence custom provider for Goose.
 //!
-//! `fi-auth install goose` writes [`PROVIDER_FILE`] into Goose's config
+//! `fi-auth --install goose` writes [`PROVIDER_FILE`] into Goose's config
 //! directory. The `fi-auth` binary is already built or installed; this
 //! module does not invoke `cargo`, `install`, or `sed`.
 //!
@@ -70,13 +70,13 @@ pub fn provider_destination(goose_config: &Path) -> PathBuf {
     goose_config.join("custom_providers").join(PROVIDER_FILE)
 }
 
-/// Flags for `install goose`.
+/// Flags for `--install goose`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstallArgs<'a> {
     pub bin: Option<&'a str>,
 }
 
-/// Parse flags after `install goose`. Only `--bin PATH` is accepted.
+/// Parse flags for `--install goose`. Only `--bin PATH` is accepted.
 /// Unknown flags or extra arguments are rejected. An empty `--bin` value
 /// is kept so [`resolve_bin`] can reject it.
 pub fn parse_install_args<'a>(args: &'a [&'a str]) -> Option<InstallArgs<'a>> {

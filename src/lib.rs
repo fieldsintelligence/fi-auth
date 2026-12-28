@@ -32,10 +32,10 @@
 //!   a reachable Fields mesh address) before login or install uses it.
 //!   `--token` does not resolve a host: Goose calls it on the hot path, and
 //!   a fresh cache is a local file read.
-//! - `install goose` writes the Fields Intelligence custom provider file
+//! - `--install goose` writes the Fields Intelligence custom provider file
 //!   into Goose's config directory, with `auth.command` set to this
 //!   binary's absolute path.
-//! - `install grok` merges the Fields Intelligence models and auth
+//! - `--install grok` merges the Fields Intelligence models and auth
 //!   provider into `~/.grok/config.toml` without clobbering the user's
 //!   other grok-build settings.
 

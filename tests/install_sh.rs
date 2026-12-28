@@ -43,8 +43,8 @@ fn install_sh_is_posix_sh_with_strict_mode() {
         "sha256sum",
         "shasum -a 256",
         "fi-auth login",
-        "fi-auth install grok",
-        "fi-auth install goose",
+        "fi-auth --install grok",
+        "fi-auth --install goose",
     ] {
         assert!(
             script.contains(needle),

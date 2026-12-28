@@ -2,6 +2,7 @@
 //! `fi-auth login` signs a person in. `fi-auth logout` forgets it.
 //! `fi-auth password` opens the identity provider's password-change page.
 //! `fi-auth mfa register` opens the WebAuthn enrollment page.
+//! `fi-auth --install grok` and `fi-auth --install goose` write harness config.
 
 use fi_auth::cache::{self, CachePathError, PrintError};
 use fi_auth::callback::Limits;
@@ -13,7 +14,7 @@ use fi_auth::{
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: fi-auth [--token] [login|logout|password|mfa|install|help]
+const USAGE: &str = "usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]
   --token    print an access token to stdout, refreshing it if needed,
              or fail with no output
   login      sign in with the browser (OIDC + PKCE S256)
@@ -33,14 +34,14 @@ const USAGE: &str = "usage: fi-auth [--token] [login|logout|password|mfa|install
              open the identity provider's WebAuthn enrollment page in the
              browser. Insert and touch your YubiKey when prompted, then
              run fi-auth login --fresh to verify 2FA
-  install grok
+  --install grok
              merge the Fields Intelligence models and auth provider into
              ~/.grok/config.toml without clobbering other settings.
              --bin PATH  absolute path of the fi-auth binary to put in
                          [auth_provider.fields].command (default: this executable)
              --set-default  set [models].default to fields-core even when
                             another default is already configured
-  install goose
+  --install goose
              write the Goose custom provider file for Fields Intelligence.
              --bin PATH  absolute path of the fi-auth binary to put in
                          auth.command (default: this executable)
@@ -308,6 +309,73 @@ fn usage_error() -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Parse `--install grok|goose` with optional `--bin PATH` and, for grok,
+/// `--set-default`. Flags may appear before or after the target.
+fn install_from_args(args: &[&str]) -> ExitCode {
+    let mut saw_install = false;
+    let mut target: Option<&str> = None;
+    let mut bin: Option<&str> = None;
+    let mut set_default = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--install" => {
+                if saw_install {
+                    return usage_error();
+                }
+                saw_install = true;
+            }
+            "--bin" => {
+                if bin.is_some() {
+                    return usage_error();
+                }
+                i += 1;
+                match args.get(i).copied() {
+                    Some(path) => bin = Some(path),
+                    None => return usage_error(),
+                }
+            }
+            "--set-default" => {
+                if set_default {
+                    return usage_error();
+                }
+                set_default = true;
+            }
+            other if other.starts_with('-') => return usage_error(),
+            other => {
+                if target.is_some() {
+                    return usage_error();
+                }
+                target = Some(other);
+            }
+        }
+        i += 1;
+    }
+    if !saw_install {
+        return usage_error();
+    }
+    match target {
+        None => {
+            eprintln!("fi-auth: --install requires a harness: grok or goose");
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+        Some("grok") => {
+            if bin == Some("") {
+                return usage_error();
+            }
+            grok_build_install(bin, set_default)
+        }
+        Some("goose") if !set_default => goose_install(bin),
+        Some("goose") => usage_error(),
+        Some(other) => {
+            eprintln!("fi-auth: unknown install target '{other}'; use grok or goose");
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -317,6 +385,23 @@ fn main() -> ExitCode {
         } else {
             usage_error()
         };
+    }
+    match args.as_slice() {
+        ["goose", ..] => {
+            eprintln!("fi-auth: use 'fi-auth --install goose' instead");
+            return ExitCode::from(2);
+        }
+        ["grok", ..] => {
+            eprintln!("fi-auth: use 'fi-auth --install grok' instead");
+            return ExitCode::from(2);
+        }
+        _ => {}
+    }
+    if args
+        .iter()
+        .any(|arg| matches!(*arg, "--install" | "--bin" | "--set-default"))
+    {
+        return install_from_args(&args);
     }
     match args.as_slice() {
         [] | ["help" | "-h" | "--help"] => print_help(),
@@ -340,32 +425,6 @@ fn main() -> ExitCode {
         ["mfa", target, ..] => {
             eprintln!("fi-auth: unknown mfa subcommand '{target}'; use register");
             eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
-        ["install"] => {
-            eprintln!("fi-auth: install requires a harness: grok or goose");
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
-        ["install", "grok", rest @ ..] => match grok_build::parse_install_args(rest) {
-            Some(parsed) => grok_build_install(parsed.bin, parsed.set_default),
-            None => usage_error(),
-        },
-        ["install", "goose", rest @ ..] => match goose::parse_install_args(rest) {
-            Some(parsed) => goose_install(parsed.bin),
-            None => usage_error(),
-        },
-        ["install", target, ..] => {
-            eprintln!("fi-auth: unknown install target '{target}'; use grok or goose");
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
-        }
-        ["goose", ..] => {
-            eprintln!("fi-auth: use 'fi-auth install goose' instead");
-            ExitCode::from(2)
-        }
-        ["grok", ..] => {
-            eprintln!("fi-auth: use 'fi-auth install grok' instead");
             ExitCode::from(2)
         }
         _ => usage_error(),

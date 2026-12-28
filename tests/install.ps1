@@ -591,8 +591,8 @@ function Test-LocalArchiveInstall {
     Assert-Contains $got 'windows-x86' 'installed stub came from the windows x86_64 archive'
     Assert-Contains $r.StdOut "Installed fi-auth $PinTag" 'prints installed version'
     Assert-Contains $r.StdOut 'fi-auth login' 'next step login'
-    Assert-Contains $r.StdOut 'fi-auth install grok' 'next step grok'
-    Assert-Contains $r.StdOut 'fi-auth install goose' 'next step goose'
+    Assert-Contains $r.StdOut 'fi-auth --install grok' 'next step grok'
+    Assert-Contains $r.StdOut 'fi-auth --install goose' 'next step goose'
     Assert-Contains $r.StdOut 'is not on PATH' 'PATH guidance when install dir is absent from PATH'
     Assert-Contains $r.StdOut $installDir 'PATH guidance names the install directory'
 

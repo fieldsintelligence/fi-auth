@@ -1,7 +1,7 @@
 //! Refuse a Fields client path that is not on the public internet.
 //!
 //! [`classify`] and [`verdict`] are pure. [`run`] is the only function that
-//! applies them: `login`, `install goose`, and `install grok` all go through it.
+//! applies them: `login`, `--install goose`, and `--install grok` all go through it.
 
 use crate::config::check_url_scheme;
 use std::io::Write;
