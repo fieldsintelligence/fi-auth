@@ -2,13 +2,19 @@
 //!
 //! `fi-auth` never prompts for, reads, or stores a password, and it never
 //! talks to a hardware security key. Commands such as `--password` and
-//! `--mfa-register` resolve a provider URL, preflight the host, and open the
-//! browser. Later self-service commands can reuse [`open_self_service_flow`].
+//! `--mfa-register` resolve a provider URL, preflight the host, probe the
+//! browser session with `prompt=none`, sign in when needed, and then open
+//! the self-service page. Authorization codes from that probe are discarded
+//! and never exchanged. Later self-service commands can reuse
+//! [`open_self_service_flow`].
 
+use crate::callback::{Limits, LoginServer, START_PATH};
 use crate::config::{check_url_scheme, OidcConfig};
 use crate::login::BrowserOpener;
 use crate::preflight::{self, Connector, Resolver};
+use crate::{oidc, pkce};
 use std::io::Write;
+use std::net::TcpListener;
 use url::Url;
 
 /// Authentik's default password-change flow path on the issuer origin.
@@ -125,8 +131,12 @@ pub fn open_self_service_flow(
 
 /// The whole `--password` command as `main` runs it. Messages go to `err`.
 /// Returns true on success. Stdout is unused.
+#[allow(clippy::too_many_arguments)]
 pub fn password_command(
     cfg: &OidcConfig,
+    listener: TcpListener,
+    redirect_uri: &str,
+    limits: Limits,
     opener: &dyn BrowserOpener,
     resolver: &dyn Resolver,
     connector: &dyn Connector,
@@ -139,10 +149,14 @@ pub fn password_command(
             return false;
         }
     };
-    match open_self_service_flow(
+    match open_login_first_flow(
+        cfg,
         &url,
         "change your password",
         PASSWORD_CHANGE_GUIDANCE,
+        listener,
+        redirect_uri,
+        limits,
         opener,
         resolver,
         connector,
@@ -162,8 +176,12 @@ pub fn password_command(
 
 /// The whole `--mfa-register` command as `main` runs it. Messages go to
 /// `err`. Returns true on success. Stdout is unused.
+#[allow(clippy::too_many_arguments)]
 pub fn mfa_register_command(
     cfg: &OidcConfig,
+    listener: TcpListener,
+    redirect_uri: &str,
+    limits: Limits,
     opener: &dyn BrowserOpener,
     resolver: &dyn Resolver,
     connector: &dyn Connector,
@@ -176,10 +194,14 @@ pub fn mfa_register_command(
             return false;
         }
     };
-    match open_self_service_flow(
+    match open_login_first_flow(
+        cfg,
         &url,
         "register your YubiKey",
         MFA_REGISTER_GUIDANCE,
+        listener,
+        redirect_uri,
+        limits,
         opener,
         resolver,
         connector,
@@ -197,13 +219,141 @@ pub fn mfa_register_command(
     }
 }
 
+/// Preflight the target, probe the browser session, sign in when the probe
+/// reports `login_required`, then redirect the same tab to `url`.
+/// Authorization codes are discarded and never sent to the token endpoint.
+#[allow(clippy::too_many_arguments)]
+fn open_login_first_flow(
+    cfg: &OidcConfig,
+    url: &Url,
+    flow: &str,
+    after: &str,
+    listener: TcpListener,
+    redirect_uri: &str,
+    limits: Limits,
+    opener: &dyn BrowserOpener,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    preflight::run(
+        &[cfg.issuer.as_str(), url.as_str()],
+        resolver,
+        connector,
+        err,
+    )?;
+    let client = oidc::http_client()?;
+    let endpoints = oidc::fetch_discovery(&client, &cfg.issuer)?;
+    preflight_authorize(&cfg.issuer, &endpoints, resolver, connector, err)?;
+
+    let issuer: Url = cfg
+        .issuer
+        .parse()
+        .map_err(|e| format!("issuer is not a URL: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+
+    let probe_verifier = pkce::generate_verifier()?;
+    let probe_state = pkce::generate_state()?;
+    let probe_nonce = pkce::generate_state()?;
+    let mut probe_url = oidc::authorize_url_with_nonce(
+        &endpoints,
+        &cfg.client_id,
+        redirect_uri,
+        &cfg.scope,
+        &probe_state,
+        &probe_verifier,
+        false,
+        &probe_nonce,
+    );
+    probe_url.query_pairs_mut().append_pair("prompt", "none");
+
+    let login_verifier = pkce::generate_verifier()?;
+    let login_state = pkce::generate_state()?;
+    let login_nonce = pkce::generate_state()?;
+    let login_url = oidc::authorize_url_with_nonce(
+        &endpoints,
+        &cfg.client_id,
+        redirect_uri,
+        &cfg.scope,
+        &login_state,
+        &login_verifier,
+        false,
+        &login_nonce,
+    );
+
+    let mut server = LoginServer::start_self_service_with_limits(
+        listener,
+        &probe_url,
+        &issuer,
+        &probe_state,
+        &login_state,
+        &login_url,
+        url,
+        limits,
+    )
+    .map_err(|e| e.to_string())?;
+    let start: Url = format!("http://{addr}{START_PATH}?csrf={}", server.launch_csrf())
+        .parse()
+        .map_err(|_| "bad start URL".to_string())?;
+    match opener.open(start.as_str()) {
+        Ok(()) => {
+            let _ = writeln!(err, "fi-auth: opening your browser to {flow}");
+        }
+        Err(_) => {
+            let _ = writeln!(
+                err,
+                "fi-auth: open this link in your browser to {flow}:\n\n  {start}\n"
+            );
+        }
+    }
+    server.wait().map_err(|e| e.to_string())?;
+    if !after.is_empty() {
+        let _ = writeln!(err, "{after}");
+    }
+    Ok(())
+}
+
+fn preflight_authorize(
+    issuer: &str,
+    endpoints: &oidc::Endpoints,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    diag: &mut dyn Write,
+) -> Result<(), String> {
+    let issuer_host = preflight::host_key(issuer)?;
+    let authorize_host = preflight::host_key(endpoints.authorization_endpoint.as_str())?;
+    if authorize_host == issuer_host {
+        return Ok(());
+    }
+    preflight::run(
+        &[endpoints.authorization_endpoint.as_str()],
+        resolver,
+        connector,
+        diag,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::callback::Limits;
     use crate::config::OidcConfig;
-    use std::net::{IpAddr, SocketAddr};
+    use std::net::{IpAddr, SocketAddr, TcpListener};
     use std::sync::Mutex;
     use std::time::Duration;
+
+    fn dummy_listener() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
+        (listener, redirect)
+    }
+
+    fn short_limits() -> Limits {
+        Limits {
+            login_timeout: Duration::from_millis(200),
+            ..Limits::production()
+        }
+    }
 
     fn cfg(issuer: &str, password_change_url: Option<&str>) -> OidcConfig {
         OidcConfig {
@@ -227,21 +377,12 @@ mod tests {
 
     struct Rec {
         urls: Mutex<Vec<String>>,
-        fail: bool,
     }
 
     impl Rec {
         fn ok() -> Self {
             Self {
                 urls: Mutex::new(Vec::new()),
-                fail: false,
-            }
-        }
-
-        fn fail() -> Self {
-            Self {
-                urls: Mutex::new(Vec::new()),
-                fail: true,
             }
         }
 
@@ -253,11 +394,7 @@ mod tests {
     impl BrowserOpener for Rec {
         fn open(&self, url: &str) -> Result<(), String> {
             self.urls.lock().unwrap().push(url.to_string());
-            if self.fail {
-                Err("browser unavailable".into())
-            } else {
-                Ok(())
-            }
+            Ok(())
         }
     }
 
@@ -357,8 +494,12 @@ mod tests {
     fn preflight_failure_does_not_open_the_browser() {
         let opener = Rec::ok();
         let mut err = Vec::new();
+        let (listener, redirect) = dummy_listener();
         let ok = password_command(
             &cfg("https://idp.example/application/o/fi-auth/", None),
+            listener,
+            &redirect,
+            short_limits(),
             &opener,
             &PrivateResolver,
             &NoConnector,
@@ -372,60 +513,24 @@ mod tests {
     }
 
     #[test]
-    fn opener_success_prints_guidance_and_leaves_stdout_unused() {
+    fn password_discovery_failure_does_not_open_the_browser() {
         let opener = Rec::ok();
         let mut err = Vec::new();
+        let (listener, redirect) = dummy_listener();
         let ok = password_command(
             &cfg("https://idp.example/application/o/fi-auth/", None),
+            listener,
+            &redirect,
+            short_limits(),
             &opener,
             &PublicResolver,
             &NoConnector,
             &mut err,
         );
         let stderr = String::from_utf8(err).unwrap();
-        assert!(ok, "{stderr}");
-        assert_eq!(
-            opener.urls(),
-            vec!["https://idp.example/if/flow/default-password-change/"]
-        );
-        assert!(
-            stderr.contains("opening your browser to change your password"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
-        assert!(
-            stderr.contains("https://idp.example/if/flow/default-password-change/"),
-            "{stderr}"
-        );
-    }
-
-    #[test]
-    fn opener_failure_prints_the_fallback_url() {
-        let opener = Rec::fail();
-        let mut err = Vec::new();
-        let ok = password_command(
-            &cfg("https://idp.example/application/o/fi-auth/", None),
-            &opener,
-            &PublicResolver,
-            &NoConnector,
-            &mut err,
-        );
-        let stderr = String::from_utf8(err).unwrap();
-        assert!(ok, "{stderr}");
-        assert_eq!(opener.urls().len(), 1);
-        assert!(
-            stderr.contains("open this link in your browser to change your password"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("https://idp.example/if/flow/default-password-change/"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
-        assert!(
-            !stderr.contains("opening your browser to change your password"),
-            "{stderr}"
-        );
+        assert!(!ok, "{stderr}");
+        assert!(opener.urls().is_empty(), "{:?}", opener.urls());
+        assert!(stderr.contains("password failed"), "{stderr}");
     }
 
     #[test]
@@ -500,8 +605,12 @@ mod tests {
     fn mfa_preflight_failure_does_not_open_the_browser() {
         let opener = Rec::ok();
         let mut err = Vec::new();
+        let (listener, redirect) = dummy_listener();
         let ok = mfa_register_command(
             &mfa_cfg("https://idp.example/application/o/fi-auth/", None),
+            listener,
+            &redirect,
+            short_limits(),
             &opener,
             &PrivateResolver,
             &NoConnector,
@@ -515,61 +624,23 @@ mod tests {
     }
 
     #[test]
-    fn mfa_opener_success_prints_guidance_and_leaves_stdout_unused() {
+    fn mfa_discovery_failure_does_not_open_the_browser() {
         let opener = Rec::ok();
         let mut err = Vec::new();
+        let (listener, redirect) = dummy_listener();
         let ok = mfa_register_command(
             &mfa_cfg("https://idp.example/application/o/fi-auth/", None),
+            listener,
+            &redirect,
+            short_limits(),
             &opener,
             &PublicResolver,
             &NoConnector,
             &mut err,
         );
         let stderr = String::from_utf8(err).unwrap();
-        assert!(ok, "{stderr}");
-        assert_eq!(
-            opener.urls(),
-            vec!["https://idp.example/if/flow/default-authenticator-webauthn-setup/"]
-        );
-        assert!(
-            stderr.contains("opening your browser to register your YubiKey"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
-        assert!(
-            stderr.contains("https://idp.example/if/flow/default-authenticator-webauthn-setup/"),
-            "{stderr}"
-        );
-    }
-
-    #[test]
-    fn mfa_opener_failure_prints_the_fallback_url() {
-        let opener = Rec::fail();
-        let mut err = Vec::new();
-        let ok = mfa_register_command(
-            &mfa_cfg("https://idp.example/application/o/fi-auth/", None),
-            &opener,
-            &PublicResolver,
-            &NoConnector,
-            &mut err,
-        );
-        let stderr = String::from_utf8(err).unwrap();
-        assert!(ok, "{stderr}");
-        assert_eq!(opener.urls().len(), 1);
-        assert!(
-            stderr.contains("open this link in your browser to register your YubiKey"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("https://idp.example/if/flow/default-authenticator-webauthn-setup/"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
-        assert!(
-            !stderr.contains("opening your browser to register your YubiKey"),
-            "{stderr}"
-        );
+        assert!(!ok, "{stderr}");
+        assert!(opener.urls().is_empty(), "{:?}", opener.urls());
+        assert!(stderr.contains("mfa-register failed"), "{stderr}");
     }
 }

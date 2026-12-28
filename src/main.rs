@@ -28,13 +28,15 @@ const USAGE: &str =
              refresh token. Exit 0 if the local delete succeeded, even when
              the issuer revoke did not complete
              --local-only  delete only the local cache and keychain entry
-  --password open the identity provider's password-change page in the browser.
-             fi-auth never reads or stores the password. After the change,
-             run fi-auth --login --fresh if the provider revoked the session
+  --password probe the browser session, sign in if needed, then open the
+             identity provider's password-change page. fi-auth never reads
+             or stores the password. After the change, run
+             fi-auth --login --fresh if the provider revoked the session
   --mfa-register
-             open the identity provider's WebAuthn enrollment page in the
-             browser. Insert and touch your YubiKey when prompted, then
-             run fi-auth --login --fresh to verify 2FA
+             probe the browser session, sign in if needed, then open the
+             identity provider's WebAuthn enrollment page. Insert and touch
+             your YubiKey when prompted, then run fi-auth --login --fresh
+             to verify 2FA
   --install grok
              merge the Fields Intelligence models and auth provider into
              ~/.grok/config.toml without clobbering other settings.
@@ -157,8 +159,21 @@ fn password() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let listener = match std::net::TcpListener::bind(oidc::LISTEN_ADDR) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!(
+                "fi-auth: password failed: cannot listen on {} ({e}); is another login running?",
+                oidc::LISTEN_ADDR
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     let ok = account::password_command(
         &cfg,
+        listener,
+        oidc::REDIRECT_URI,
+        Limits::production(),
         &login::SystemBrowserOpener,
         &SystemResolver,
         &SystemConnector,
@@ -179,8 +194,21 @@ fn mfa_register() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let listener = match std::net::TcpListener::bind(oidc::LISTEN_ADDR) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!(
+                "fi-auth: mfa-register failed: cannot listen on {} ({e}); is another login running?",
+                oidc::LISTEN_ADDR
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     let ok = account::mfa_register_command(
         &cfg,
+        listener,
+        oidc::REDIRECT_URI,
+        Limits::production(),
         &login::SystemBrowserOpener,
         &SystemResolver,
         &SystemConnector,

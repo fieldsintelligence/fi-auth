@@ -234,6 +234,7 @@ impl LoginServer {
             inflight: Arc::new(AtomicUsize::new(0)),
             limits,
             fresh: None,
+            self_service: None,
         });
         let handle = std::thread::spawn(move || serve_start(listener, shared));
         Ok(Self {
@@ -294,6 +295,71 @@ impl LoginServer {
                 final_prompt_login: final_prompt_login.clone(),
                 probe_done: AtomicBool::new(false),
             }),
+            self_service: None,
+        });
+        let handle = std::thread::spawn(move || serve_start(listener, shared));
+        Ok(Self {
+            expired,
+            stop,
+            rx,
+            handle: Some(handle),
+            limits,
+            csrf,
+        })
+    }
+
+    /// Login-first listener for `--password` and `--mfa-register`.
+    /// `/start` redirects to the `prompt=none` probe. A matching probe
+    /// `code` is discarded and the callback redirects to `target`. A
+    /// matching `login_required` continues to a plain authorize URL; the
+    /// later login `code` is discarded and that callback also redirects
+    /// to `target`. No code is delivered for a token exchange.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_self_service_with_limits(
+        listener: TcpListener,
+        probe_authorize: &url::Url,
+        issuer: &url::Url,
+        probe_state: &str,
+        login_state: &str,
+        login_authorize: &url::Url,
+        target: &url::Url,
+        limits: Limits,
+    ) -> Result<Self, CallbackError> {
+        ensure_loopback(&listener)?;
+        let csp = sign_in_csp(issuer)?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| CallbackError::Io(e.to_string()))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| CallbackError::Io(e.to_string()))?
+            .port();
+        let csrf = crate::pkce::generate_state().map_err(CallbackError::Io)?;
+        let expired = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = Arc::new(Shared {
+            authorize: Mutex::new(probe_authorize.clone()),
+            expected_state: Mutex::new(probe_state.to_string()),
+            csrf: csrf.clone(),
+            csp,
+            loopback_origin: format!("http://127.0.0.1:{port}"),
+            expired: Arc::clone(&expired),
+            stop: Arc::clone(&stop),
+            delivered: Arc::new(AtomicBool::new(false)),
+            launch_used: AtomicBool::new(false),
+            tx,
+            inflight: Arc::new(AtomicUsize::new(0)),
+            limits,
+            fresh: None,
+            self_service: Some(SelfServiceHop {
+                probe_state: probe_state.to_string(),
+                login_state: login_state.to_string(),
+                login_authorize: login_authorize.clone(),
+                target: target.clone(),
+                probe_done: AtomicBool::new(false),
+            }),
         });
         let handle = std::thread::spawn(move || serve_start(listener, shared));
         Ok(Self {
@@ -350,6 +416,14 @@ struct FreshHop {
     probe_done: AtomicBool,
 }
 
+struct SelfServiceHop {
+    probe_state: String,
+    login_state: String,
+    login_authorize: url::Url,
+    target: url::Url,
+    probe_done: AtomicBool,
+}
+
 struct Shared {
     authorize: Mutex<url::Url>,
     expected_state: Mutex<String>,
@@ -364,6 +438,7 @@ struct Shared {
     inflight: Arc<AtomicUsize>,
     limits: Limits,
     fresh: Option<FreshHop>,
+    self_service: Option<SelfServiceHop>,
 }
 
 fn lock_url(mutex: &Mutex<url::Url>) -> url::Url {
@@ -694,6 +769,12 @@ fn route_callback(params: CallbackParams, shared: &Shared) -> Response {
             return route_probe(params, shared, fresh);
         }
     }
+    if let Some(hop) = &shared.self_service {
+        if !hop.probe_done.load(Ordering::Acquire) {
+            return route_self_service_probe(params, shared, hop);
+        }
+        return route_self_service_login(params, shared, hop);
+    }
     let expected = lock_string(&shared.expected_state);
     match validate_callback(params, &expected) {
         Ok(code) => win(shared, code),
@@ -752,6 +833,95 @@ fn finish_probe(shared: &Shared, fresh: &FreshHop, next: &url::Url) -> Response 
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = fresh.final_state.clone();
     Response::Redirect(next.as_str().to_string())
+}
+
+/// Probe hop for `--password` and `--mfa-register`. A matching
+/// `login_required` continues to a plain authorize URL. A matching
+/// authorization code is discarded and the callback redirects to the
+/// self-service target. Any other probe error fails closed. A mismatched
+/// probe state is rejected without redirecting to the target.
+fn route_self_service_probe(
+    params: CallbackParams,
+    shared: &Shared,
+    hop: &SelfServiceHop,
+) -> Response {
+    match params.state.as_deref() {
+        Some(state) if constant_time_eq(state, &hop.probe_state) => {}
+        _ => return status("400 Bad Request", SIGN_IN_FAILED_BODY),
+    }
+    if let Some(error) = params.error.as_deref() {
+        if error == "login_required" {
+            return finish_self_service_probe(shared, hop);
+        }
+        return terminal(
+            shared,
+            CallbackError::Authorization(
+                error
+                    .chars()
+                    .filter(|c| c.is_ascii_graphic())
+                    .take(64)
+                    .collect(),
+            ),
+        );
+    }
+    match params.code.as_deref() {
+        Some(code) if !code.is_empty() => {
+            // Discard the probe code: it is never exchanged or stored.
+            complete_self_service(shared, hop)
+        }
+        _ => terminal(shared, CallbackError::MissingCode),
+    }
+}
+
+fn finish_self_service_probe(shared: &Shared, hop: &SelfServiceHop) -> Response {
+    if hop
+        .probe_done
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return status("400 Bad Request", SIGN_IN_FAILED_BODY);
+    }
+    *shared
+        .authorize
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = hop.login_authorize.clone();
+    *shared
+        .expected_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = hop.login_state.clone();
+    Response::Redirect(hop.login_authorize.as_str().to_string())
+}
+
+/// Post-login hop for `--password` and `--mfa-register`. A matching
+/// authorization code is discarded and the callback redirects to the
+/// self-service target. Invalid state never redirects to the target.
+fn route_self_service_login(
+    params: CallbackParams,
+    shared: &Shared,
+    hop: &SelfServiceHop,
+) -> Response {
+    match validate_callback(params, &hop.login_state) {
+        Ok(_code) => {
+            // Discard the login code: it is never exchanged or stored.
+            complete_self_service(shared, hop)
+        }
+        Err(CallbackError::StateMismatch) => status("400 Bad Request", SIGN_IN_FAILED_BODY),
+        Err(err) => terminal(shared, err),
+    }
+}
+
+fn complete_self_service(shared: &Shared, hop: &SelfServiceHop) -> Response {
+    if shared
+        .delivered
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return status("404 Not Found", NOT_FOUND_BODY);
+    }
+    shared.expired.store(true, Ordering::Release);
+    let _ = shared.tx.send(Ok(String::new()));
+    shared.stop.store(true, Ordering::Release);
+    Response::Redirect(hop.target.as_str().to_string())
 }
 
 fn route_start(req: &Incoming, shared: &Shared) -> Response {
