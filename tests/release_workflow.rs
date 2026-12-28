@@ -253,7 +253,10 @@ fn build_matrix_covers_six_targets() {
         "target-feature=+crt-static",
         "readelf -l",
         "INTERP",
-        "armv7l-linux-musleabihf-gcc",
+        "arm-unknown-linux-musleabihf-gcc",
+        "ghcr.io/cross-rs/armv7-unknown-linux-musleabihf@sha256:56895ccdbc473efcc78a2ac984bcd57c9c4cd298a3d2f34b391b89b791daeb6e",
+        "CFLAGS_aarch64_unknown_linux_musl",
+        "-mno-outline-atomics",
         "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER",
         "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER",
         "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER",
@@ -263,6 +266,14 @@ fn build_matrix_covers_six_targets() {
             "PASS needs Linux musl build setup {needle}"
         );
     }
+    assert!(
+        !build.contains("musl.cc"),
+        "PASS needs the armv7 musl toolchain from ghcr.io, not musl.cc"
+    );
+    assert!(
+        build.contains("docker pull") && build.contains("docker cp"),
+        "PASS needs the armv7 toolchain extracted from the pinned ghcr.io image"
+    );
 }
 
 /// PASS: archives are named `fi-token-${TAG}-<target>` (.tar.gz, .zip on
