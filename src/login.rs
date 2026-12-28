@@ -1,5 +1,6 @@
 //! The interactive login flow, wired from the pieces in the other modules.
 
+use crate::callback::CallbackError;
 use crate::callback::{Limits, LoginServer, START_PATH};
 use crate::config::OidcConfig;
 use crate::messages::REFRESH_TOKEN_MAY_BE_LIVE;
@@ -118,9 +119,10 @@ pub fn run_login(
     )
 }
 
-/// [`run_login`] with `fresh`: when set, the authorize request adds
-/// `prompt=login` so the provider asks for credentials even if the browser
-/// still has a session.
+/// [`run_login`] with `fresh`: when set, the first authorize hop uses
+/// `prompt=none`. A `login_required` probe continues to a plain authorize
+/// URL. A successful probe discards that code and continues to authorize
+/// with `prompt=login`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_login_with(
     config: &OidcConfig,
@@ -143,31 +145,41 @@ pub fn run_login_with(
     let endpoints = oidc::fetch_discovery(&client, &config.issuer)?;
     preflight_discovered(&config.issuer, &endpoints, resolver, connector, diag)?;
 
-    let verifier = pkce::generate_verifier()?;
-    let state = pkce::generate_state()?;
-    let nonce = pkce::generate_state()?;
-    let mut url = oidc::authorize_url_with_nonce(
-        &endpoints,
-        &config.client_id,
-        redirect_uri,
-        &config.scope,
-        &state,
-        &verifier,
-        can_store,
-        &nonce,
-    );
-    if fresh {
-        url.query_pairs_mut().append_pair("prompt", "login");
-    }
-    // The authorize URL (state, challenge, nonce) is only the redirect target.
-    // Callers show or open the loopback /start URL, never this one.
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let issuer: url::Url = config
         .issuer
         .parse()
         .map_err(|e| format!("issuer is not a URL: {e}"))?;
-    let mut server = LoginServer::start_with_limits(listener, &url, &issuer, &state, limits)
-        .map_err(|e| e.to_string())?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let (mut server, verifier, nonce) = if fresh {
+        start_fresh_login(
+            listener,
+            &endpoints,
+            config,
+            redirect_uri,
+            can_store,
+            &issuer,
+            limits,
+        )?
+    } else {
+        let verifier = pkce::generate_verifier()?;
+        let state = pkce::generate_state()?;
+        let nonce = pkce::generate_state()?;
+        let url = oidc::authorize_url_with_nonce(
+            &endpoints,
+            &config.client_id,
+            redirect_uri,
+            &config.scope,
+            &state,
+            &verifier,
+            can_store,
+            &nonce,
+        );
+        // The authorize URL (state, challenge, nonce) is only the redirect target.
+        // Callers show or open the loopback /start URL, never this one.
+        let server = LoginServer::start_with_limits(listener, &url, &issuer, &state, limits)
+            .map_err(|e| e.to_string())?;
+        (server, verifier, nonce)
+    };
     let start: url::Url = format!("http://{addr}{START_PATH}?csrf={}", server.launch_csrf())
         .parse()
         .map_err(|_| "bad start URL".to_string())?;
@@ -303,13 +315,13 @@ pub fn login_command_with(
             let left = outcome.expires_at.saturating_sub(now_unix());
             let _ = writeln!(
                 err,
-                "fi-token: signed in; access token valid for about {}m",
+                "fi-auth: signed in; access token valid for about {}m",
                 left / 60
             );
             if !outcome.refresh_saved {
                 let _ = writeln!(
                     err,
-                    "fi-token: warning: refresh unavailable (no refresh token issued, or keychain unavailable); run login again when the access token expires"
+                    "fi-auth: warning: refresh unavailable (no refresh token issued, or keychain unavailable); run login again when the access token expires"
                 );
             }
             true
@@ -318,7 +330,7 @@ pub fn login_command_with(
             let _ = writeln!(err, "{e}");
             false
         }
-        Err(e) if e.starts_with("fi-token: ") => {
+        Err(e) if e.starts_with("fi-auth: ") => {
             let _ = err.write_all(&buffered);
             let _ = writeln!(err, "{e}");
             false
@@ -328,7 +340,7 @@ pub fn login_command_with(
             // error codes and paths; none carries a code, state, verifier or
             // token.
             let _ = err.write_all(&buffered);
-            let _ = writeln!(err, "fi-token: login failed: {e}");
+            let _ = writeln!(err, "fi-auth: login failed: {e}");
             false
         }
     }
@@ -346,6 +358,65 @@ impl Write for SharedWrite<'_, '_> {
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.borrow_mut().flush()
     }
+}
+
+fn with_prompt(mut url: url::Url, prompt: &str) -> url::Url {
+    url.query_pairs_mut().append_pair("prompt", prompt);
+    url
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_fresh_login(
+    listener: TcpListener,
+    endpoints: &oidc::Endpoints,
+    config: &OidcConfig,
+    redirect_uri: &str,
+    can_store: bool,
+    issuer: &url::Url,
+    limits: Limits,
+) -> Result<(LoginServer, String, String), String> {
+    let probe_verifier = pkce::generate_verifier()?;
+    let probe_state = pkce::generate_state()?;
+    let probe_nonce = pkce::generate_state()?;
+    let probe_url = with_prompt(
+        oidc::authorize_url_with_nonce(
+            endpoints,
+            &config.client_id,
+            redirect_uri,
+            &config.scope,
+            &probe_state,
+            &probe_verifier,
+            can_store,
+            &probe_nonce,
+        ),
+        "none",
+    );
+    let final_verifier = pkce::generate_verifier()?;
+    let final_state = pkce::generate_state()?;
+    let final_nonce = pkce::generate_state()?;
+    let final_plain = oidc::authorize_url_with_nonce(
+        endpoints,
+        &config.client_id,
+        redirect_uri,
+        &config.scope,
+        &final_state,
+        &final_verifier,
+        can_store,
+        &final_nonce,
+    );
+    let final_prompt_login = with_prompt(final_plain.clone(), "login");
+    let server = LoginServer::start_fresh_with_limits(
+        listener,
+        &probe_url,
+        issuer,
+        &probe_state,
+        &final_state,
+        &final_plain,
+        &final_prompt_login,
+        limits,
+    )
+    .map_err(|e: CallbackError| e.to_string())?;
+    Ok((server, final_verifier, final_nonce))
 }
 
 /// Authorize and token hosts that are not the issuer host.

@@ -2,8 +2,8 @@
 //! well formed and unexpired; otherwise nothing on stdout and exit non-zero.
 #![cfg(unix)]
 
-use fi_token::cache::*;
-use fi_token::EXPIRY_MARGIN_SECS;
+use fi_auth::cache::*;
+use fi_auth::EXPIRY_MARGIN_SECS;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -230,18 +230,18 @@ fn cache_path_resolution() {
     let (cache_abs, xdg_abs, home_abs) = ("/x/t.json", "/c", "/h");
 
     assert_eq!(
-        default_cache_path(env(&[("FI_TOKEN_CACHE", cache_abs), ("HOME", home_abs)])),
+        default_cache_path(env(&[("FI_AUTH_CACHE", cache_abs), ("HOME", home_abs)])),
         Ok(PathBuf::from(cache_abs))
     );
     assert_eq!(
         default_cache_path(env(&[("XDG_CACHE_HOME", xdg_abs), ("HOME", home_abs)])),
-        Ok(PathBuf::from(xdg_abs).join("fi-token").join("token.json"))
+        Ok(PathBuf::from(xdg_abs).join("fi-auth").join("token.json"))
     );
-    // A relative FI_TOKEN_CACHE is an error. A relative XDG_CACHE_HOME
+    // A relative FI_AUTH_CACHE is an error. A relative XDG_CACHE_HOME
     // is ignored, as the XDG spec requires.
     assert!(matches!(
         default_cache_path(env(&[
-            ("FI_TOKEN_CACHE", "rel.json"),
+            ("FI_AUTH_CACHE", "rel.json"),
             ("XDG_CACHE_HOME", "rel"),
             ("HOME", home_abs)
         ])),
@@ -251,7 +251,7 @@ fn cache_path_resolution() {
         default_cache_path(env(&[("XDG_CACHE_HOME", "rel"), ("HOME", home_abs)])),
         Ok(PathBuf::from(home_abs)
             .join(".cache")
-            .join("fi-token")
+            .join("fi-auth")
             .join("token.json"))
     );
     #[cfg(windows)]
@@ -262,14 +262,14 @@ fn cache_path_resolution() {
                 ("USERPROFILE", r"C:\Users\alice"),
             ])),
             Ok(PathBuf::from(r"C:\Users\alice\AppData\Local")
-                .join("fi-token")
+                .join("fi-auth")
                 .join("token.json"))
         );
         assert_eq!(
             default_cache_path(env(&[("USERPROFILE", r"C:\Users\alice")])),
             Ok(PathBuf::from(r"C:\Users\alice")
                 .join(".cache")
-                .join("fi-token")
+                .join("fi-auth")
                 .join("token.json"))
         );
     }
@@ -280,7 +280,7 @@ fn cache_path_resolution() {
 }
 
 #[test]
-fn fi_token_cache_relative_or_empty_is_an_error() {
+fn fi_auth_cache_relative_or_empty_is_an_error() {
     let env = |vars: &'static [(&'static str, &'static str)]| {
         move |k: &str| {
             vars.iter()
@@ -289,23 +289,23 @@ fn fi_token_cache_relative_or_empty_is_an_error() {
         }
     };
     let rel = default_cache_path(env(&[
-        ("FI_TOKEN_CACHE", "rel.json"),
+        ("FI_AUTH_CACHE", "rel.json"),
         ("XDG_CACHE_HOME", "/c"),
         ("HOME", "/h"),
     ]));
     let empty = default_cache_path(env(&[
-        ("FI_TOKEN_CACHE", ""),
+        ("FI_AUTH_CACHE", ""),
         ("XDG_CACHE_HOME", "/c"),
         ("HOME", "/h"),
     ]));
     for (label, got) in [("relative", rel), ("empty", empty)] {
         let err = match got {
             Err(err @ CachePathError::NotAbsolute) => err,
-            other => panic!("{label} FI_TOKEN_CACHE returned {other:?}"),
+            other => panic!("{label} FI_AUTH_CACHE returned {other:?}"),
         };
         let text = err.to_string();
         assert!(
-            text.contains("FI_TOKEN_CACHE"),
+            text.contains("FI_AUTH_CACHE"),
             "{label} error did not name the variable: {text}"
         );
     }
@@ -317,20 +317,20 @@ fn fi_token_cache_relative_or_empty_is_an_error() {
 /// a refresh attempt can never reach a real keychain entry or Authentik.
 fn isolated<'a>(cmd: &'a mut Command, cache: &Path) -> &'a mut Command {
     cmd.env_clear()
-        .env("FI_TOKEN_CACHE", cache)
+        .env("FI_AUTH_CACHE", cache)
         .env(
             "FIELDS_OIDC_ISSUER",
             "http://127.0.0.1:9/application/o/test/",
         )
         .env(
             "FIELDS_OIDC_CLIENT_ID",
-            format!("fi-token-test-{}", std::process::id()),
+            format!("fi-auth-test-{}", std::process::id()),
         )
 }
 
 fn run_print(cache: &Path) -> Output {
     isolated(
-        Command::new(env!("CARGO_BIN_EXE_fi-token")).arg("print"),
+        Command::new(env!("CARGO_BIN_EXE_fi-auth")).arg("--token"),
         cache,
     )
     .output()
@@ -348,7 +348,7 @@ fn assert_fails_closed(out: &Output) {
 #[test]
 fn bin_print_succeeds_for_valid_token() {
     let d = tempfile::tempdir().unwrap();
-    let p = private_file(d.path(), &cache_json(TOKEN, fi_token::now_unix() + 3600));
+    let p = private_file(d.path(), &cache_json(TOKEN, fi_auth::now_unix() + 3600));
     let out = run_print(&p);
     assert!(out.status.success());
     assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{TOKEN}\n"));
@@ -356,14 +356,68 @@ fn bin_print_succeeds_for_valid_token() {
 }
 
 #[test]
-fn bin_default_subcommand_is_print() {
+fn bin_no_args_prints_help() {
     let d = tempfile::tempdir().unwrap();
-    let p = private_file(d.path(), &cache_json(TOKEN, fi_token::now_unix() + 3600));
-    let out = isolated(&mut Command::new(env!("CARGO_BIN_EXE_fi-token")), &p)
+    let p = private_file(d.path(), &cache_json(TOKEN, fi_auth::now_unix() + 3600));
+    let out = isolated(&mut Command::new(env!("CARGO_BIN_EXE_fi-auth")), &p)
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{TOKEN}\n"));
+    assert!(out.stdout.is_empty(), "no-args must not print a token");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.starts_with("usage: fi-auth "), "{err}");
+    assert!(!err.contains(TOKEN), "{err}");
+}
+
+#[test]
+fn bin_print_subcommand_is_rejected() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+        .arg("print")
+        .env_clear()
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn bin_token_conflicts_with_subcommands() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+        .args(["--token", "login"])
+        .env_clear()
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn bin_version_flags_print_package_version() {
+    for flag in ["-V", "--version"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+            .arg(flag)
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "fi-auth 0.4.0\n",
+            "{flag}"
+        );
+        assert!(out.stderr.is_empty(), "{flag}");
+    }
+}
+
+#[test]
+fn bin_preflight_subcommand_is_rejected() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+        .arg("preflight")
+        .env_clear()
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
 }
 
 #[test]
@@ -375,7 +429,7 @@ fn bin_print_fails_closed_missing() {
 #[test]
 fn bin_print_fails_closed_expired() {
     let d = tempfile::tempdir().unwrap();
-    let now = fi_token::now_unix();
+    let now = fi_auth::now_unix();
     let p = private_file(d.path(), &cache_json(TOKEN, now - 10));
     let out = run_print(&p);
     assert_fails_closed(&out);
@@ -401,15 +455,15 @@ fn bin_print_fails_closed_malformed() {
 #[test]
 fn bin_print_fails_closed_loose_permissions() {
     let d = tempfile::tempdir().unwrap();
-    let p = private_file(d.path(), &cache_json(TOKEN, fi_token::now_unix() + 3600));
+    let p = private_file(d.path(), &cache_json(TOKEN, fi_auth::now_unix() + 3600));
     fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
     assert_fails_closed(&run_print(&p));
 }
 
 #[test]
 fn bin_print_fails_closed_without_any_cache_location() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .arg("print")
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+        .arg("--token")
         .env_clear()
         .output()
         .unwrap();
@@ -418,7 +472,7 @@ fn bin_print_fails_closed_without_any_cache_location() {
 
 #[test]
 fn bin_unknown_subcommand_fails() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .arg("bogus")
         .env_clear()
         .output()
@@ -430,9 +484,9 @@ fn bin_unknown_subcommand_fails() {
 #[test]
 fn bin_logout_removes_the_cache_file() {
     let d = tempfile::tempdir().unwrap();
-    let p = private_file(d.path(), &cache_json(TOKEN, fi_token::now_unix() + 3600));
+    let p = private_file(d.path(), &cache_json(TOKEN, fi_auth::now_unix() + 3600));
     let out = isolated(
-        Command::new(env!("CARGO_BIN_EXE_fi-token")).arg("logout"),
+        Command::new(env!("CARGO_BIN_EXE_fi-auth")).arg("logout"),
         &p,
     )
     .output()

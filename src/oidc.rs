@@ -107,7 +107,7 @@ pub fn http_client() -> Result<reqwest::blocking::Client, String> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!("fi-token/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("fi-auth/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("cannot build HTTP client: {e}"))
 }

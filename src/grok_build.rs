@@ -1,6 +1,6 @@
 //! Install the Fields Intelligence models for the grok-build CLI.
 //!
-//! `fi-token install grok` merges `[auth_provider.fields]`,
+//! `fi-auth install grok` merges `[auth_provider.fields]`,
 //! `[model.fields-core]`, `[model.fields-aux]`, `[model.fields-sec]`, and,
 //! when needed, `[models].default` into `$HOME/.grok/config.toml`. That file
 //! is shared with the user's other grok-build settings, so the merge uses
@@ -31,7 +31,7 @@ pub const AUX_MODEL_NAME: &str = "Fields Aux";
 pub const SEC_MODEL_ID: &str = "fields-sec";
 /// Display name in the grok-build model picker for [`SEC_MODEL_ID`].
 pub const SEC_MODEL_NAME: &str = "Fields Sec";
-/// Named auth provider that runs `fi-token print`.
+/// Named auth provider that runs `fi-auth --token`.
 pub const AUTH_PROVIDER: &str = "fields";
 /// Context window written on the Fields models, in tokens.
 pub const CONTEXT_WINDOW: i64 = 262_144;
@@ -142,9 +142,9 @@ fn ensure_child_table<'a>(
         .ok_or_else(|| format!("{label} is not a table"))
 }
 
-fn print_args() -> Array {
+fn token_args() -> Array {
     let mut args = Array::new();
-    args.push("print");
+    args.push("--token");
     args
 }
 
@@ -177,14 +177,14 @@ pub fn merge_config(
 ) -> Result<(String, DefaultAction), String> {
     let command = bin
         .to_str()
-        .ok_or_else(|| "fi-token binary path is not valid UTF-8".to_string())?;
+        .ok_or_else(|| "fi-auth binary path is not valid UTF-8".to_string())?;
     let mut doc = parse_document(existing)?;
 
     {
         let auth = ensure_table(&mut doc["auth_provider"], "auth_provider")?;
         let fields = ensure_child_table(auth, AUTH_PROVIDER, "auth_provider.fields")?;
         fields["command"] = value(command);
-        fields["args"] = value(print_args());
+        fields["args"] = value(token_args());
     }
 
     {
@@ -241,6 +241,7 @@ pub fn install(
     diag: &mut dyn Write,
     out: &mut dyn Write,
 ) -> Result<PathBuf, String> {
+    install::warn_stale_previous_binary(&env, diag);
     let dest = config_path(&env)?;
     let bin = install::resolve_bin(bin_override, current_exe)?;
     install::require_https_base_url("base_url", BASE_URL)?;
@@ -319,9 +320,9 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_install_args(&["--bin", "/opt/fi-token"]),
+            parse_install_args(&["--bin", "/opt/fi-auth"]),
             Some(InstallArgs {
-                bin: Some("/opt/fi-token"),
+                bin: Some("/opt/fi-auth"),
                 set_default: false
             })
         );
@@ -333,16 +334,16 @@ mod tests {
             })
         );
         assert_eq!(
-            parse_install_args(&["--bin", "/opt/fi-token", "--set-default"]),
+            parse_install_args(&["--bin", "/opt/fi-auth", "--set-default"]),
             Some(InstallArgs {
-                bin: Some("/opt/fi-token"),
+                bin: Some("/opt/fi-auth"),
                 set_default: true
             })
         );
         assert_eq!(
-            parse_install_args(&["--set-default", "--bin", "/opt/fi-token"]),
+            parse_install_args(&["--set-default", "--bin", "/opt/fi-auth"]),
             Some(InstallArgs {
-                bin: Some("/opt/fi-token"),
+                bin: Some("/opt/fi-auth"),
                 set_default: true
             })
         );
@@ -366,16 +367,16 @@ mod tests {
     #[test]
     fn merge_fresh_document_sets_fields_tables_and_default() {
         let (body, action) =
-            merge_config(None, Path::new("/opt/fi-token/bin/fi-token"), false).unwrap();
+            merge_config(None, Path::new("/opt/fi-auth/bin/fi-auth"), false).unwrap();
         assert_eq!(action, DefaultAction::Set);
         let doc: DocumentMut = body.parse().unwrap();
         assert_eq!(
             doc["auth_provider"]["fields"]["command"].as_str(),
-            Some("/opt/fi-token/bin/fi-token")
+            Some("/opt/fi-auth/bin/fi-auth")
         );
         let args = doc["auth_provider"]["fields"]["args"].as_array().unwrap();
         assert_eq!(args.len(), 1);
-        assert_eq!(args.get(0).and_then(|v| v.as_str()), Some("print"));
+        assert_eq!(args.get(0).and_then(|v| v.as_str()), Some("--token"));
         assert_eq!(
             doc["model"]["fields-core"]["model"].as_str(),
             Some(MODEL_ID)
@@ -467,7 +468,7 @@ web_search = "other"
 max_thoughts_width = 120
 "#;
         let (body, action) =
-            merge_config(Some(existing), Path::new("/opt/fi-token"), false).unwrap();
+            merge_config(Some(existing), Path::new("/opt/fi-auth"), false).unwrap();
         assert_eq!(action, DefaultAction::Kept("other".into()));
         assert!(body.contains("# keep this header"), "{body}");
         assert!(body.contains("# another model"), "{body}");
@@ -484,7 +485,7 @@ max_thoughts_width = 120
         assert_eq!(doc["ui"]["max_thoughts_width"].as_integer(), Some(120));
         assert_eq!(
             doc["auth_provider"]["fields"]["command"].as_str(),
-            Some("/opt/fi-token")
+            Some("/opt/fi-auth")
         );
         assert_eq!(
             doc["model"]["fields-core"]["auth_provider"].as_str(),
@@ -531,18 +532,17 @@ max_thoughts_width = 120
     #[test]
     fn set_default_overwrites_existing_default() {
         let existing = "[models]\ndefault = \"other\"\n";
-        let (body, action) =
-            merge_config(Some(existing), Path::new("/opt/fi-token"), true).unwrap();
+        let (body, action) = merge_config(Some(existing), Path::new("/opt/fi-auth"), true).unwrap();
         assert_eq!(action, DefaultAction::Set);
         let doc: DocumentMut = body.parse().unwrap();
         assert_eq!(doc["models"]["default"].as_str(), Some(MODEL_ID));
     }
 
     #[test]
-    fn merge_updates_existing_fields_tables_and_forces_print_args() {
+    fn merge_updates_existing_fields_tables_and_forces_token_args() {
         let existing = r#"
 [auth_provider.fields]
-command = "old-fi-token"
+command = "old-fi-auth"
 args = ["print", "extra"]
 timeout_secs = 15
 
@@ -561,15 +561,15 @@ model = "old-sec"
 context_window = 32000
 timeout_secs = 30
 "#;
-        let (body, _) = merge_config(Some(existing), Path::new("/new/fi-token"), false).unwrap();
+        let (body, _) = merge_config(Some(existing), Path::new("/new/fi-auth"), false).unwrap();
         let doc: DocumentMut = body.parse().unwrap();
         assert_eq!(
             doc["auth_provider"]["fields"]["command"].as_str(),
-            Some("/new/fi-token")
+            Some("/new/fi-auth")
         );
         let args = doc["auth_provider"]["fields"]["args"].as_array().unwrap();
         assert_eq!(args.len(), 1);
-        assert_eq!(args.get(0).and_then(|v| v.as_str()), Some("print"));
+        assert_eq!(args.get(0).and_then(|v| v.as_str()), Some("--token"));
         assert_eq!(
             doc["auth_provider"]["fields"]["timeout_secs"].as_integer(),
             Some(15)
@@ -638,7 +638,7 @@ timeout_secs = 30
 
     #[test]
     fn invalid_toml_is_rejected() {
-        let err = merge_config(Some("[[[not toml"), Path::new("/opt/fi-token"), false).unwrap_err();
+        let err = merge_config(Some("[[[not toml"), Path::new("/opt/fi-auth"), false).unwrap_err();
         assert!(err.contains("invalid TOML"), "{err}");
         assert!(err.contains("left unchanged"), "{err}");
     }

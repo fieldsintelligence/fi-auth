@@ -1,8 +1,8 @@
 mod common;
 
 use common::{discovery_doc, MockServer};
-use fi_token::oidc::*;
-use fi_token::pkce::challenge_s256;
+use fi_auth::oidc::*;
+use fi_auth::pkce::challenge_s256;
 
 const CLIENT_ID: &str = "synthetic-client-id";
 

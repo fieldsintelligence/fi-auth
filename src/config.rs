@@ -8,11 +8,11 @@ pub const ENV_CLIENT_ID: &str = "FIELDS_OIDC_CLIENT_ID";
 pub const ENV_SCOPE: &str = "FIELDS_OIDC_SCOPE";
 pub const ENV_PASSWORD_CHANGE_URL: &str = "FIELDS_PASSWORD_CHANGE_URL";
 pub const ENV_MFA_REGISTER_URL: &str = "FIELDS_MFA_REGISTER_URL";
-pub const ENV_CONFIG: &str = "FI_TOKEN_CONFIG";
+pub const ENV_CONFIG: &str = "FI_AUTH_CONFIG";
 /// Built-in defaults; env vars and the config file override them.
-pub const DEFAULT_ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-token/";
+pub const DEFAULT_ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-auth/";
 /// Public client ID (not a secret).
-pub const DEFAULT_CLIENT_ID: &str = "fi-token";
+pub const DEFAULT_CLIENT_ID: &str = "fi-auth";
 /// `offline_access` asks Authentik for a refresh token. `login` drops it
 /// from the authorize request when a refresh token cannot be stored.
 /// `tenant_id` is required so the gateway accepts the access token; the
@@ -59,16 +59,16 @@ fn platform_config_base(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf
     absolute(env("HOME")).map(|h| h.join(".config"))
 }
 
-/// Config path: `$FI_TOKEN_CONFIG` if absolute, else
-/// `$XDG_CONFIG_HOME/fi-token/config.json` if absolute, else on Windows
-/// `%APPDATA%\fi-token\config.json` (or `%USERPROFILE%\.config\fi-token\config.json`),
-/// else `$HOME/.config/fi-token/config.json`.
+/// Config path: `$FI_AUTH_CONFIG` if absolute, else
+/// `$XDG_CONFIG_HOME/fi-auth/config.json` if absolute, else on Windows
+/// `%APPDATA%\fi-auth\config.json` (or `%USERPROFILE%\.config\fi-auth\config.json`),
+/// else `$HOME/.config/fi-auth/config.json`.
 pub fn default_config_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(p) = absolute(env(ENV_CONFIG)) {
         return Some(p);
     }
     let base = absolute(env("XDG_CONFIG_HOME")).or_else(|| platform_config_base(&env))?;
-    Some(base.join("fi-token").join("config.json"))
+    Some(base.join("fi-auth").join("config.json"))
 }
 
 fn non_empty(v: Option<String>) -> Option<String> {

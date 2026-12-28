@@ -1,8 +1,7 @@
 //! Refuse a Fields client path that is not on the public internet.
 //!
 //! [`classify`] and [`verdict`] are pure. [`run`] is the only function that
-//! applies them: `login`, the `preflight` subcommand, `install goose`, and
-//! `install grok` all go through it.
+//! applies them: `login`, `install goose`, and `install grok` all go through it.
 
 use crate::config::check_url_scheme;
 use std::io::Write;
@@ -349,7 +348,7 @@ fn is_hard(class: AddressClass) -> bool {
 
 fn fail_line(host: &str, addr: IpAddr) -> String {
     format!(
-        "fi-token: {host} resolves to {addr}, which is a private or mesh address. \
+        "fi-auth: {host} resolves to {addr}, which is a private or mesh address. \
          Fields sign-in and inference use the public internet. \
          Check /etc/hosts and any VPN or Tailscale DNS settings."
     )
@@ -357,7 +356,7 @@ fn fail_line(host: &str, addr: IpAddr) -> String {
 
 fn warn_line(host: &str, addr: IpAddr) -> String {
     format!(
-        "fi-token: warning: {host} resolves to {addr} \
+        "fi-auth: warning: {host} resolves to {addr} \
          (Fields mesh split DNS or an /etc/hosts entry). \
          Customers always use the public address; this path works only on the Fields mesh."
     )
@@ -405,8 +404,8 @@ pub fn host_key(raw: &str) -> Result<String, String> {
 fn parse_target(raw: &str) -> Result<Target, String> {
     let url: Url = raw
         .parse()
-        .map_err(|e| format!("fi-token: not a URL: {e}"))?;
-    check_url_scheme(&url).map_err(|e| format!("fi-token: {e}"))?;
+        .map_err(|e| format!("fi-auth: not a URL: {e}"))?;
+    check_url_scheme(&url).map_err(|e| format!("fi-auth: {e}"))?;
     // Explicit port, otherwise 443. Not the scheme default (http would be 80).
     let port = url.port().unwrap_or(443);
     match url.host() {
@@ -422,7 +421,7 @@ fn parse_target(raw: &str) -> Result<Target, String> {
         }
         Some(url::Host::Ipv4(addr)) => Ok(literal_target(IpAddr::V4(addr), port)),
         Some(url::Host::Ipv6(addr)) => Ok(literal_target(IpAddr::V6(addr), port)),
-        _ => Err(format!("fi-token: {raw} has no host")),
+        _ => Err(format!("fi-auth: {raw} has no host")),
     }
 }
 
@@ -473,11 +472,11 @@ fn check_one(
         Some(addr) => vec![addr],
         None => resolver
             .resolve(&target.host)
-            .map_err(|e| format!("fi-token: cannot resolve {}: {e}", target.host))?,
+            .map_err(|e| format!("fi-auth: cannot resolve {}: {e}", target.host))?,
     };
     if addrs.is_empty() {
         return Err(format!(
-            "fi-token: cannot resolve {}: no addresses",
+            "fi-auth: cannot resolve {}: no addresses",
             target.host
         ));
     }

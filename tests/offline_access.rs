@@ -5,10 +5,10 @@
 mod common;
 
 use common::{browse, discovery_doc, BrowserRun, MockServer};
-use fi_token::callback::Limits;
-use fi_token::config::OidcConfig;
-use fi_token::login::{login_command, BrowserOpener};
-use fi_token::store::MemoryStore;
+use fi_auth::callback::Limits;
+use fi_auth::config::OidcConfig;
+use fi_auth::login::{login_command, BrowserOpener};
+use fi_auth::store::MemoryStore;
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -20,7 +20,7 @@ const AT: &str = "synthetic-access-token-offline";
 const RT: &str = "synthetic-refresh-token-offline";
 const ID: &str = "synthetic-id-token-offline";
 const CODE: &str = "synthetic-code-offline";
-const LINE: &str = "fi-token: a refresh token may still be live at the issuer; it was not stored";
+const LINE: &str = "fi-auth: a refresh token may still be live at the issuer; it was not stored";
 
 fn token_body(refresh: bool) -> String {
     let mut body = serde_json::json!({

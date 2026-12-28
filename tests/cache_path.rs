@@ -5,10 +5,10 @@
 mod common;
 
 use common::{browse, discovery_doc, BrowserRun, MockServer, Recorded};
-use fi_token::callback::Limits;
-use fi_token::config::OidcConfig;
-use fi_token::login::{login_command, run_login, BrowserOpener};
-use fi_token::store::MemoryStore;
+use fi_auth::callback::Limits;
+use fi_auth::config::OidcConfig;
+use fi_auth::login::{login_command, run_login, BrowserOpener};
+use fi_auth::store::MemoryStore;
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -165,12 +165,12 @@ fn login_relative_cache_override_issues_nothing() {
     let home = tempfile::tempdir().unwrap();
     for value in ["rel.json", ""] {
         let server = MockServer::start_idle(route(token_body()));
-        let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+        let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
             .arg("login")
             .env_clear()
             .env("HOME", home.path())
             .env("XDG_CACHE_HOME", home.path().join("xdg"))
-            .env("FI_TOKEN_CACHE", value)
+            .env("FI_AUTH_CACHE", value)
             .env(
                 "FIELDS_OIDC_ISSUER",
                 format!("{}/application/o/fields/", server.base),
@@ -193,7 +193,7 @@ fn login_relative_cache_override_issues_nothing() {
         );
         assert_eq!(err.lines().count(), 1, "{value:?} stderr:\n{err}");
         assert!(
-            err.contains("FI_TOKEN_CACHE"),
+            err.contains("FI_AUTH_CACHE"),
             "{value:?} stderr did not name the variable:\n{err}"
         );
         assert!(!err.contains(AT), "{err}");

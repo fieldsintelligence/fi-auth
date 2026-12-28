@@ -1,22 +1,22 @@
-# Install the fi-token binary from a GitHub Release.
+# Install the fi-auth binary from a GitHub Release.
 #
-#   irm https://fieldsintelligence.com/install/fi-token.ps1 | iex
+#   irm https://fieldsintelligence.com/install/fi-auth.ps1 | iex
 #
 # Works on Windows PowerShell 5.1+ and PowerShell 7+ (pwsh), both as a
 # downloaded script file and through the irm | iex one-liner.
 #
 # Optional environment:
-#   FI_TOKEN_VERSION      Pin a release tag such as v0.3.0. When unset, the
+#   FI_AUTH_VERSION      Pin a release tag such as v0.3.0. When unset, the
 #                         latest GitHub Release tag is resolved by following
 #                         the /releases/latest redirect.
-#   FI_TOKEN_INSTALL_DIR  Destination directory. Default:
-#                         %LOCALAPPDATA%\Programs\fi-token\bin
-#                         (Join-Path $env:LOCALAPPDATA 'Programs\fi-token\bin').
+#   FI_AUTH_INSTALL_DIR  Destination directory. Default:
+#                         %LOCALAPPDATA%\Programs\fi-auth\bin
+#                         (Join-Path $env:LOCALAPPDATA 'Programs\fi-auth\bin').
 #                         If LOCALAPPDATA is unset, $HOME\.local\bin.
 #
 # Test seams (production defaults stay in force when these are unset):
-#   FI_TOKEN_ARCH, FI_TOKEN_DOWNLOAD_BASE, FI_TOKEN_LATEST_URL
-#   FI_TOKEN_INSTALL_LIB=1  Dot-source this file without running the installer.
+#   FI_AUTH_ARCH, FI_AUTH_DOWNLOAD_BASE, FI_AUTH_LATEST_URL
+#   FI_AUTH_INSTALL_LIB=1  Dot-source this file without running the installer.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -28,35 +28,35 @@ try {
     # PowerShell 7 uses HttpClient; TLS 1.2+ is already the default there.
 }
 
-$script:FiTokenDefaultDownloadBase = 'https://github.com/fieldsintelligence/fi-token/releases/download'
-$script:FiTokenDefaultLatestUrl = 'https://github.com/fieldsintelligence/fi-token/releases/latest'
-$script:FiTokenWindowsTarget = 'x86_64-pc-windows-msvc'
-$script:FiTokenReleaseTagPattern = '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
-$script:FiTokenInvokedAsFile = -not [string]::IsNullOrEmpty($PSCommandPath)
+$script:FiAuthDefaultDownloadBase = 'https://github.com/fieldsintelligence/fi-auth/releases/download'
+$script:FiAuthDefaultLatestUrl = 'https://github.com/fieldsintelligence/fi-auth/releases/latest'
+$script:FiAuthWindowsTarget = 'x86_64-pc-windows-msvc'
+$script:FiAuthReleaseTagPattern = '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
+$script:FiAuthInvokedAsFile = -not [string]::IsNullOrEmpty($PSCommandPath)
 
-function Stop-FiTokenInstall {
+function Stop-FiAuthInstall {
     param([Parameter(Mandatory = $true)][string]$Message)
-    throw "fi-token install: $Message"
+    throw "fi-auth install: $Message"
 }
 
-function Test-FiTokenEnvSet {
+function Test-FiAuthEnvSet {
     param([Parameter(Mandatory = $true)][string]$Name)
     # GetEnvironmentVariable returns $null when unset and '' when set empty.
     # Test-Path Env:NAME is false for an empty value on some hosts.
     return $null -ne [Environment]::GetEnvironmentVariable($Name, 'Process')
 }
 
-function Test-FiTokenReleaseTag {
+function Test-FiAuthReleaseTag {
     param([AllowNull()][string]$Tag)
     if ([string]::IsNullOrEmpty($Tag)) {
         return $false
     }
-    return [regex]::IsMatch($Tag, $script:FiTokenReleaseTagPattern)
+    return [regex]::IsMatch($Tag, $script:FiAuthReleaseTagPattern)
 }
 
-function Get-FiTokenHostArch {
-    if (Test-FiTokenEnvSet 'FI_TOKEN_ARCH') {
-        return [string]$env:FI_TOKEN_ARCH
+function Get-FiAuthHostArch {
+    if (Test-FiAuthEnvSet 'FI_AUTH_ARCH') {
+        return [string]$env:FI_AUTH_ARCH
     }
     # 32-bit PowerShell on 64-bit Windows reports the native CPU here.
     if (-not [string]::IsNullOrEmpty($env:PROCESSOR_ARCHITEW6432)) {
@@ -68,48 +68,48 @@ function Get-FiTokenHostArch {
     try {
         return [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
     } catch {
-        Stop-FiTokenInstall 'could not detect architecture'
+        Stop-FiAuthInstall 'could not detect architecture'
     }
 }
 
-function Get-FiTokenTarget {
+function Get-FiAuthTarget {
     param([Parameter(Mandatory = $true)][string]$Arch)
     switch -Regex ($Arch) {
         '^(x86_64|amd64|x64)$' {
-            return $script:FiTokenWindowsTarget
+            return $script:FiAuthWindowsTarget
         }
         default {
-            Stop-FiTokenInstall "unsupported architecture: $Arch (supported: x86_64, AMD64)"
+            Stop-FiAuthInstall "unsupported architecture: $Arch (supported: x86_64, AMD64)"
         }
     }
 }
 
-function Get-FiTokenDefaultInstallDir {
+function Get-FiAuthDefaultInstallDir {
     if (-not [string]::IsNullOrEmpty($env:LOCALAPPDATA)) {
-        return Join-Path $env:LOCALAPPDATA 'Programs\fi-token\bin'
+        return Join-Path $env:LOCALAPPDATA 'Programs\fi-auth\bin'
     }
     $homeDir = $HOME
     if ([string]::IsNullOrEmpty($homeDir)) {
         $homeDir = $env:USERPROFILE
     }
     if ([string]::IsNullOrEmpty($homeDir)) {
-        Stop-FiTokenInstall 'LOCALAPPDATA is not set; set FI_TOKEN_INSTALL_DIR to choose an install directory'
+        Stop-FiAuthInstall 'LOCALAPPDATA is not set; set FI_AUTH_INSTALL_DIR to choose an install directory'
     }
     return Join-Path $homeDir '.local\bin'
 }
 
-function Get-FiTokenInstallDir {
-    if (Test-FiTokenEnvSet 'FI_TOKEN_INSTALL_DIR') {
-        if ([string]::IsNullOrEmpty($env:FI_TOKEN_INSTALL_DIR)) {
-            Stop-FiTokenInstall 'FI_TOKEN_INSTALL_DIR is empty'
+function Get-FiAuthInstallDir {
+    if (Test-FiAuthEnvSet 'FI_AUTH_INSTALL_DIR') {
+        if ([string]::IsNullOrEmpty($env:FI_AUTH_INSTALL_DIR)) {
+            Stop-FiAuthInstall 'FI_AUTH_INSTALL_DIR is empty'
         }
-        return [string]$env:FI_TOKEN_INSTALL_DIR
+        return [string]$env:FI_AUTH_INSTALL_DIR
     }
-    return Get-FiTokenDefaultInstallDir
+    return Get-FiAuthDefaultInstallDir
 }
 
 # Parse the /tag/<tag> suffix from a GitHub Releases URL.
-function Get-FiTokenTagFromUrl {
+function Get-FiAuthTagFromUrl {
     param([Parameter(Mandatory = $true)][string]$Url)
     $trimmed = $Url
     $query = $trimmed.IndexOf('?')
@@ -124,37 +124,37 @@ function Get-FiTokenTagFromUrl {
     $marker = '/tag/'
     $idx = $trimmed.LastIndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase)
     if ($idx -lt 0) {
-        Stop-FiTokenInstall "could not parse a release tag from: $Url"
+        Stop-FiAuthInstall "could not parse a release tag from: $Url"
     }
     $tag = $trimmed.Substring($idx + $marker.Length)
-    if ([string]::IsNullOrEmpty($tag) -or -not (Test-FiTokenReleaseTag $tag)) {
-        Stop-FiTokenInstall "latest release URL did not contain a valid tag: $Url"
+    if ([string]::IsNullOrEmpty($tag) -or -not (Test-FiAuthReleaseTag $tag)) {
+        Stop-FiAuthInstall "latest release URL did not contain a valid tag: $Url"
     }
     return $tag
 }
 
-function New-FiTokenHttpClient {
+function New-FiAuthHttpClient {
     Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect = $true
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(120)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('fi-token-install')
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('fi-auth-install')
     return $client
 }
 
-function Get-FiTokenLatestUrl {
-    if (Test-FiTokenEnvSet 'FI_TOKEN_LATEST_URL') {
-        if ([string]::IsNullOrEmpty($env:FI_TOKEN_LATEST_URL)) {
-            Stop-FiTokenInstall 'FI_TOKEN_LATEST_URL is empty'
+function Get-FiAuthLatestUrl {
+    if (Test-FiAuthEnvSet 'FI_AUTH_LATEST_URL') {
+        if ([string]::IsNullOrEmpty($env:FI_AUTH_LATEST_URL)) {
+            Stop-FiAuthInstall 'FI_AUTH_LATEST_URL is empty'
         }
-        return [string]$env:FI_TOKEN_LATEST_URL
+        return [string]$env:FI_AUTH_LATEST_URL
     }
-    return $script:FiTokenDefaultLatestUrl
+    return $script:FiAuthDefaultLatestUrl
 }
 
-function Resolve-FiTokenLatestTag {
-    $latestUrl = Get-FiTokenLatestUrl
+function Resolve-FiAuthLatestTag {
+    $latestUrl = Get-FiAuthLatestUrl
     Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
     $handler = New-Object System.Net.Http.HttpClientHandler
     # Follow Location by hand so Windows PowerShell 5.1 and PowerShell 7
@@ -162,7 +162,7 @@ function Resolve-FiTokenLatestTag {
     $handler.AllowAutoRedirect = $false
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(120)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('fi-token-install')
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('fi-auth-install')
     $response = $null
     try {
         $current = $latestUrl
@@ -171,7 +171,7 @@ function Resolve-FiTokenLatestTag {
             try {
                 $response = $client.GetAsync($current).GetAwaiter().GetResult()
             } catch {
-                Stop-FiTokenInstall "could not resolve the latest release from $latestUrl"
+                Stop-FiAuthInstall "could not resolve the latest release from $latestUrl"
             }
             $code = [int]$response.StatusCode
             if ($code -ge 300 -and $code -lt 400) {
@@ -179,7 +179,7 @@ function Resolve-FiTokenLatestTag {
                 $response.Dispose()
                 $response = $null
                 if ($null -eq $location) {
-                    Stop-FiTokenInstall "could not resolve the latest release from $latestUrl"
+                    Stop-FiAuthInstall "could not resolve the latest release from $latestUrl"
                 }
                 if ($location.IsAbsoluteUri) {
                     $current = [string]$location.AbsoluteUri
@@ -189,15 +189,15 @@ function Resolve-FiTokenLatestTag {
                 continue
             }
             if (-not $response.IsSuccessStatusCode) {
-                Stop-FiTokenInstall "could not resolve the latest release from $latestUrl"
+                Stop-FiAuthInstall "could not resolve the latest release from $latestUrl"
             }
             $final = $current
             break
         }
         if ([string]::IsNullOrEmpty($final)) {
-            Stop-FiTokenInstall "could not resolve the latest release from $latestUrl"
+            Stop-FiAuthInstall "could not resolve the latest release from $latestUrl"
         }
-        return Get-FiTokenTagFromUrl $final
+        return Get-FiAuthTagFromUrl $final
     } finally {
         if ($null -ne $response) {
             $response.Dispose()
@@ -207,34 +207,34 @@ function Resolve-FiTokenLatestTag {
     }
 }
 
-function Resolve-FiTokenVersion {
-    if (Test-FiTokenEnvSet 'FI_TOKEN_VERSION') {
-        if ([string]::IsNullOrEmpty($env:FI_TOKEN_VERSION) -or -not (Test-FiTokenReleaseTag $env:FI_TOKEN_VERSION)) {
-            Stop-FiTokenInstall 'FI_TOKEN_VERSION must be a release tag such as v0.3.0'
+function Resolve-FiAuthVersion {
+    if (Test-FiAuthEnvSet 'FI_AUTH_VERSION') {
+        if ([string]::IsNullOrEmpty($env:FI_AUTH_VERSION) -or -not (Test-FiAuthReleaseTag $env:FI_AUTH_VERSION)) {
+            Stop-FiAuthInstall 'FI_AUTH_VERSION must be a release tag such as v0.3.0'
         }
-        return [string]$env:FI_TOKEN_VERSION
+        return [string]$env:FI_AUTH_VERSION
     }
-    return Resolve-FiTokenLatestTag
+    return Resolve-FiAuthLatestTag
 }
 
-function Get-FiTokenDownloadBase {
-    $base = $script:FiTokenDefaultDownloadBase
-    if (Test-FiTokenEnvSet 'FI_TOKEN_DOWNLOAD_BASE') {
-        $base = [string]$env:FI_TOKEN_DOWNLOAD_BASE
+function Get-FiAuthDownloadBase {
+    $base = $script:FiAuthDefaultDownloadBase
+    if (Test-FiAuthEnvSet 'FI_AUTH_DOWNLOAD_BASE') {
+        $base = [string]$env:FI_AUTH_DOWNLOAD_BASE
     }
     $base = $base.TrimEnd('/')
     if ([string]::IsNullOrEmpty($base)) {
-        Stop-FiTokenInstall 'download base URL is empty'
+        Stop-FiAuthInstall 'download base URL is empty'
     }
     return $base
 }
 
-function Save-FiTokenDownload {
+function Save-FiAuthDownload {
     param(
         [Parameter(Mandatory = $true)][string]$Url,
         [Parameter(Mandatory = $true)][string]$Destination
     )
-    $client = New-FiTokenHttpClient
+    $client = New-FiAuthHttpClient
     $response = $null
     $stream = $null
     $file = $null
@@ -242,19 +242,19 @@ function Save-FiTokenDownload {
         try {
             $response = $client.GetAsync($Url).GetAwaiter().GetResult()
         } catch {
-            Stop-FiTokenInstall "download failed: $Url"
+            Stop-FiAuthInstall "download failed: $Url"
         }
         if (-not $response.IsSuccessStatusCode) {
-            Stop-FiTokenInstall "download failed: $Url"
+            Stop-FiAuthInstall "download failed: $Url"
         }
         $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
         $file = [System.IO.File]::Create($Destination)
         $stream.CopyTo($file)
     } catch {
-        if ($_.Exception.Message -like 'fi-token install:*') {
+        if ($_.Exception.Message -like 'fi-auth install:*') {
             throw
         }
-        Stop-FiTokenInstall "download failed: $Url"
+        Stop-FiAuthInstall "download failed: $Url"
     } finally {
         if ($null -ne $file) {
             $file.Dispose()
@@ -268,13 +268,13 @@ function Save-FiTokenDownload {
         $client.Dispose()
     }
     if (-not (Test-Path -LiteralPath $Destination -PathType Leaf)) {
-        Stop-FiTokenInstall "download did not produce a file: $Url"
+        Stop-FiAuthInstall "download did not produce a file: $Url"
     }
 }
 
 # Look up the SHA-256 hex digest for $WantName in a SHA256SUMS.txt file.
 # Accepts the GNU coreutils format: "<hash>  <name>" or "<hash> *<name>".
-function Get-FiTokenExpectedHash {
+function Get-FiAuthExpectedHash {
     param(
         [Parameter(Mandatory = $true)][string]$SumsFile,
         [Parameter(Mandatory = $true)][string]$WantName
@@ -314,33 +314,33 @@ function Get-FiTokenExpectedHash {
     return $found.ToLowerInvariant()
 }
 
-function Test-FiTokenChecksum {
+function Test-FiAuthChecksum {
     param(
         [Parameter(Mandatory = $true)][string]$ArchivePath,
         [Parameter(Mandatory = $true)][string]$SumsPath,
         [Parameter(Mandatory = $true)][string]$ArchiveName
     )
     if (-not (Test-Path -LiteralPath $SumsPath -PathType Leaf)) {
-        Stop-FiTokenInstall 'SHA256SUMS.txt is missing'
+        Stop-FiAuthInstall 'SHA256SUMS.txt is missing'
     }
-    $expected = Get-FiTokenExpectedHash -SumsFile $SumsPath -WantName $ArchiveName
+    $expected = Get-FiAuthExpectedHash -SumsFile $SumsPath -WantName $ArchiveName
     if ([string]::IsNullOrEmpty($expected)) {
-        Stop-FiTokenInstall "SHA256SUMS.txt has no SHA-256 entry for $ArchiveName"
+        Stop-FiAuthInstall "SHA256SUMS.txt has no SHA-256 entry for $ArchiveName"
     }
     try {
         $actual = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash
     } catch {
-        Stop-FiTokenInstall "could not hash $ArchiveName"
+        Stop-FiAuthInstall "could not hash $ArchiveName"
     }
     if ([string]::IsNullOrEmpty($actual)) {
-        Stop-FiTokenInstall "could not hash $ArchiveName"
+        Stop-FiAuthInstall "could not hash $ArchiveName"
     }
     if ($actual.ToLowerInvariant() -ne $expected) {
-        Stop-FiTokenInstall "checksum mismatch for $ArchiveName"
+        Stop-FiAuthInstall "checksum mismatch for $ArchiveName"
     }
 }
 
-function Test-FiTokenPathContainsDir {
+function Test-FiAuthPathContainsDir {
     param([Parameter(Mandatory = $true)][string]$Dir)
     $pathValue = $env:PATH
     if ([string]::IsNullOrEmpty($pathValue)) {
@@ -371,7 +371,7 @@ function Test-FiTokenPathContainsDir {
     return $false
 }
 
-function Install-FiTokenBinary {
+function Install-FiAuthBinary {
     param(
         [Parameter(Mandatory = $true)][string]$Source,
         [Parameter(Mandatory = $true)][string]$DestDir
@@ -379,9 +379,9 @@ function Install-FiTokenBinary {
     if (-not (Test-Path -LiteralPath $DestDir -PathType Container)) {
         New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
     }
-    $tmpName = '.fi-token.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    $tmpName = '.fi-auth.' + [guid]::NewGuid().ToString('N') + '.tmp'
     $tmpPath = Join-Path $DestDir $tmpName
-    $destPath = Join-Path $DestDir 'fi-token.exe'
+    $destPath = Join-Path $DestDir 'fi-auth.exe'
     try {
         Copy-Item -LiteralPath $Source -Destination $tmpPath -Force
         Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
@@ -389,14 +389,14 @@ function Install-FiTokenBinary {
         if (Test-Path -LiteralPath $tmpPath) {
             Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
         }
-        if ($_.Exception.Message -like 'fi-token install:*') {
+        if ($_.Exception.Message -like 'fi-auth install:*') {
             throw
         }
-        Stop-FiTokenInstall "could not install fi-token.exe to $destPath"
+        Stop-FiAuthInstall "could not install fi-auth.exe to $destPath"
     }
 }
 
-function Write-FiTokenPathGuidance {
+function Write-FiAuthPathGuidance {
     param([Parameter(Mandatory = $true)][string]$InstallDir)
     Write-Output ''
     Write-Output "$InstallDir is not on PATH."
@@ -410,53 +410,53 @@ function Write-FiTokenPathGuidance {
     Write-Output ('  [Environment]::SetEnvironmentVariable("Path", "' + $InstallDir + ';" + [Environment]::GetEnvironmentVariable("Path", "User"), "User")')
 }
 
-function Invoke-FiTokenInstall {
+function Invoke-FiAuthInstall {
     $workdir = $null
     try {
-        $arch = Get-FiTokenHostArch
+        $arch = Get-FiAuthHostArch
         if ([string]::IsNullOrEmpty($arch)) {
-            Stop-FiTokenInstall 'could not detect architecture'
+            Stop-FiAuthInstall 'could not detect architecture'
         }
-        $target = Get-FiTokenTarget $arch
-        $tag = Resolve-FiTokenVersion
-        $archive = "fi-token-$tag-$target.zip"
-        $base = Get-FiTokenDownloadBase
-        $installDir = Get-FiTokenInstallDir
+        $target = Get-FiAuthTarget $arch
+        $tag = Resolve-FiAuthVersion
+        $archive = "fi-auth-$tag-$target.zip"
+        $base = Get-FiAuthDownloadBase
+        $installDir = Get-FiAuthInstallDir
 
-        $workdir = Join-Path ([System.IO.Path]::GetTempPath()) ('fi-token-install-' + [guid]::NewGuid().ToString('N'))
+        $workdir = Join-Path ([System.IO.Path]::GetTempPath()) ('fi-auth-install-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $workdir | Out-Null
 
         $archivePath = Join-Path $workdir $archive
         $sumsPath = Join-Path $workdir 'SHA256SUMS.txt'
-        Save-FiTokenDownload -Url "$base/$tag/$archive" -Destination $archivePath
-        Save-FiTokenDownload -Url "$base/$tag/SHA256SUMS.txt" -Destination $sumsPath
-        Test-FiTokenChecksum -ArchivePath $archivePath -SumsPath $sumsPath -ArchiveName $archive
+        Save-FiAuthDownload -Url "$base/$tag/$archive" -Destination $archivePath
+        Save-FiAuthDownload -Url "$base/$tag/SHA256SUMS.txt" -Destination $sumsPath
+        Test-FiAuthChecksum -ArchivePath $archivePath -SumsPath $sumsPath -ArchiveName $archive
 
         $extractDir = Join-Path $workdir 'extract'
         New-Item -ItemType Directory -Path $extractDir | Out-Null
         try {
             Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDir -Force
         } catch {
-            Stop-FiTokenInstall "could not extract $archive"
+            Stop-FiAuthInstall "could not extract $archive"
         }
-        $exePath = Join-Path $extractDir 'fi-token.exe'
+        $exePath = Join-Path $extractDir 'fi-auth.exe'
         if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-            Stop-FiTokenInstall "archive $archive did not contain fi-token.exe at the archive root"
+            Stop-FiAuthInstall "archive $archive did not contain fi-auth.exe at the archive root"
         }
 
-        Install-FiTokenBinary -Source $exePath -DestDir $installDir
+        Install-FiAuthBinary -Source $exePath -DestDir $installDir
 
-        Write-Output "Installed fi-token $tag to $(Join-Path $installDir 'fi-token.exe')"
+        Write-Output "Installed fi-auth $tag to $(Join-Path $installDir 'fi-auth.exe')"
 
-        if (-not (Test-FiTokenPathContainsDir $installDir)) {
-            Write-FiTokenPathGuidance $installDir
+        if (-not (Test-FiAuthPathContainsDir $installDir)) {
+            Write-FiAuthPathGuidance $installDir
         }
 
         Write-Output ''
         Write-Output 'Next steps:'
-        Write-Output '  fi-token login'
-        Write-Output '  fi-token install grok'
-        Write-Output '  fi-token install goose'
+        Write-Output '  fi-auth login'
+        Write-Output '  fi-auth install grok'
+        Write-Output '  fi-auth install goose'
     } finally {
         if (-not [string]::IsNullOrEmpty($workdir) -and (Test-Path -LiteralPath $workdir)) {
             Remove-Item -LiteralPath $workdir -Recurse -Force -ErrorAction SilentlyContinue
@@ -464,16 +464,16 @@ function Invoke-FiTokenInstall {
     }
 }
 
-if ($env:FI_TOKEN_INSTALL_LIB -ne '1') {
+if ($env:FI_AUTH_INSTALL_LIB -ne '1') {
     try {
-        Invoke-FiTokenInstall
+        Invoke-FiAuthInstall
     } catch {
         $text = $_.Exception.Message
-        if ($text -notlike 'fi-token install:*') {
-            $text = "fi-token install: $text"
+        if ($text -notlike 'fi-auth install:*') {
+            $text = "fi-auth install: $text"
         }
         [Console]::Error.WriteLine($text)
-        if ($script:FiTokenInvokedAsFile) {
+        if ($script:FiAuthInvokedAsFile) {
             exit 1
         }
         throw

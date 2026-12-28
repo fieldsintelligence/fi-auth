@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ pub const START_PATH: &str = "/start";
 const START_JS_PATH: &str = "/start.js";
 const START_JS: &str = "document.forms[0].submit();\n";
 
-const EXPIRED_LINK_BODY: &str = "This sign-in link has expired. Run fi-token login again.\n";
+const EXPIRED_LINK_BODY: &str = "This sign-in link has expired. Run fi-auth login again.\n";
 const SIGNED_IN_BODY: &str = "Signed in. You can close this window and return to the terminal.\n";
 const BAD_REQUEST_BODY: &str = "Bad request.\n";
 const SIGN_IN_FAILED_BODY: &str = "Sign-in failed. See the terminal.\n";
@@ -221,8 +221,8 @@ impl LoginServer {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
-            authorize: authorize.clone(),
-            expected_state: expected_state.to_string(),
+            authorize: Mutex::new(authorize.clone()),
+            expected_state: Mutex::new(expected_state.to_string()),
             csrf: csrf.clone(),
             csp,
             loopback_origin: format!("http://127.0.0.1:{port}"),
@@ -233,6 +233,67 @@ impl LoginServer {
             tx,
             inflight: Arc::new(AtomicUsize::new(0)),
             limits,
+            fresh: None,
+        });
+        let handle = std::thread::spawn(move || serve_start(listener, shared));
+        Ok(Self {
+            expired,
+            stop,
+            rx,
+            handle: Some(handle),
+            limits,
+            csrf,
+        })
+    }
+
+    /// Two-hop `login --fresh` listener. `/start` redirects to the
+    /// `prompt=none` probe. The probe callback then redirects in the same
+    /// tab to the final authorize URL.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_fresh_with_limits(
+        listener: TcpListener,
+        probe_authorize: &url::Url,
+        issuer: &url::Url,
+        probe_state: &str,
+        final_state: &str,
+        final_plain: &url::Url,
+        final_prompt_login: &url::Url,
+        limits: Limits,
+    ) -> Result<Self, CallbackError> {
+        ensure_loopback(&listener)?;
+        let csp = sign_in_csp(issuer)?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| CallbackError::Io(e.to_string()))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| CallbackError::Io(e.to_string()))?
+            .port();
+        let csrf = crate::pkce::generate_state().map_err(CallbackError::Io)?;
+        let expired = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = Arc::new(Shared {
+            authorize: Mutex::new(probe_authorize.clone()),
+            expected_state: Mutex::new(probe_state.to_string()),
+            csrf: csrf.clone(),
+            csp,
+            loopback_origin: format!("http://127.0.0.1:{port}"),
+            expired: Arc::clone(&expired),
+            stop: Arc::clone(&stop),
+            delivered: Arc::new(AtomicBool::new(false)),
+            launch_used: AtomicBool::new(false),
+            tx,
+            inflight: Arc::new(AtomicUsize::new(0)),
+            limits,
+            fresh: Some(FreshHop {
+                probe_state: probe_state.to_string(),
+                final_state: final_state.to_string(),
+                final_plain: final_plain.clone(),
+                final_prompt_login: final_prompt_login.clone(),
+                probe_done: AtomicBool::new(false),
+            }),
         });
         let handle = std::thread::spawn(move || serve_start(listener, shared));
         Ok(Self {
@@ -281,9 +342,17 @@ fn ensure_loopback(listener: &TcpListener) -> Result<(), CallbackError> {
     }
 }
 
+struct FreshHop {
+    probe_state: String,
+    final_state: String,
+    final_plain: url::Url,
+    final_prompt_login: url::Url,
+    probe_done: AtomicBool,
+}
+
 struct Shared {
-    authorize: url::Url,
-    expected_state: String,
+    authorize: Mutex<url::Url>,
+    expected_state: Mutex<String>,
     csrf: String,
     csp: String,
     loopback_origin: String,
@@ -294,6 +363,21 @@ struct Shared {
     tx: Sender<Result<String, CallbackError>>,
     inflight: Arc<AtomicUsize>,
     limits: Limits,
+    fresh: Option<FreshHop>,
+}
+
+fn lock_url(mutex: &Mutex<url::Url>) -> url::Url {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+fn lock_string(mutex: &Mutex<String>) -> String {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 fn serve_start(listener: TcpListener, shared: Arc<Shared>) {
@@ -600,12 +684,74 @@ fn route(req: &Incoming, shared: &Shared) -> Response {
         Err(CallbackError::WrongPath) => status("404 Not Found", NOT_FOUND_BODY),
         Err(CallbackError::Malformed) => status("400 Bad Request", SIGN_IN_FAILED_BODY),
         Err(err) => terminal(shared, err),
-        Ok(params) => match validate_callback(params, &shared.expected_state) {
-            Ok(code) => win(shared, code),
-            Err(CallbackError::StateMismatch) => status("400 Bad Request", SIGN_IN_FAILED_BODY),
-            Err(err) => terminal(shared, err),
-        },
+        Ok(params) => route_callback(params, shared),
     }
+}
+
+fn route_callback(params: CallbackParams, shared: &Shared) -> Response {
+    if let Some(fresh) = &shared.fresh {
+        if !fresh.probe_done.load(Ordering::Acquire) {
+            return route_probe(params, shared, fresh);
+        }
+    }
+    let expected = lock_string(&shared.expected_state);
+    match validate_callback(params, &expected) {
+        Ok(code) => win(shared, code),
+        Err(CallbackError::StateMismatch) => status("400 Bad Request", SIGN_IN_FAILED_BODY),
+        Err(err) => terminal(shared, err),
+    }
+}
+
+/// Probe hop for `login --fresh`. A matching `login_required` continues to
+/// a plain authorize URL. A matching authorization code is discarded and
+/// continues to authorize with `prompt=login`. Any other probe error fails
+/// closed. A mismatched probe state is rejected without completing login.
+fn route_probe(params: CallbackParams, shared: &Shared, fresh: &FreshHop) -> Response {
+    match params.state.as_deref() {
+        Some(state) if constant_time_eq(state, &fresh.probe_state) => {}
+        _ => return status("400 Bad Request", SIGN_IN_FAILED_BODY),
+    }
+    if let Some(error) = params.error.as_deref() {
+        if error == "login_required" {
+            return finish_probe(shared, fresh, &fresh.final_plain);
+        }
+        return terminal(
+            shared,
+            CallbackError::Authorization(
+                error
+                    .chars()
+                    .filter(|c| c.is_ascii_graphic())
+                    .take(64)
+                    .collect(),
+            ),
+        );
+    }
+    match params.code.as_deref() {
+        Some(code) if !code.is_empty() => {
+            // Discard the probe code: it is never exchanged or stored.
+            finish_probe(shared, fresh, &fresh.final_prompt_login)
+        }
+        _ => terminal(shared, CallbackError::MissingCode),
+    }
+}
+
+fn finish_probe(shared: &Shared, fresh: &FreshHop, next: &url::Url) -> Response {
+    if fresh
+        .probe_done
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return status("400 Bad Request", SIGN_IN_FAILED_BODY);
+    }
+    *shared
+        .authorize
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next.clone();
+    *shared
+        .expected_state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = fresh.final_state.clone();
+    Response::Redirect(next.as_str().to_string())
 }
 
 fn route_start(req: &Incoming, shared: &Shared) -> Response {
@@ -625,7 +771,7 @@ fn route_start(req: &Incoming, shared: &Shared) -> Response {
     let csrf_ok = presented_csrf(req).is_some_and(|csrf| constant_time_eq(&csrf, &shared.csrf));
     if req.method == "POST" && csrf_ok {
         shared.launch_used.store(true, Ordering::Release);
-        return Response::Redirect(shared.authorize.as_str().to_string());
+        return Response::Redirect(lock_url(&shared.authorize).as_str().to_string());
     }
     if req.method == "GET" && csrf_ok {
         return Response::Page {

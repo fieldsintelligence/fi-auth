@@ -1,11 +1,11 @@
 [package]
-name = "fi-token"
-version = "0.3.1"
+name = "fi-auth"
+version = "0.4.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Fields Intelligence OIDC login and short-lived access-token printing for Goose and the grok CLI."
 readme = "README.md"
-repository = "https://github.com/fieldsintelligence/fi-token"
+repository = "https://github.com/fieldsintelligence/fi-auth"
 homepage = "https://fieldsintelligence.com"
 keywords = ["oidc", "authentication", "cli", "goose", "grok"]
 categories = ["command-line-utilities", "authentication"]
@@ -20,7 +20,7 @@ exclude = [
 ]
 
 [[bin]]
-name = "fi-token"
+name = "fi-auth"
 path = "src/main.rs"
 
 [dependencies]
@@ -61,7 +61,7 @@ pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ targe
 pkg-fmt = "zip"
 
 # Release archives are static musl builds. Map the usual glibc host
-# triples so `cargo binstall fi-token` still finds a Linux binary.
+# triples so `cargo binstall fi-auth` still finds a Linux binary.
 [package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-x86_64-unknown-linux-musl.tar.gz"
 pkg-fmt = "tgz"

@@ -3,10 +3,10 @@
 mod common;
 
 use common::MockServer;
-use fi_token::config::OidcConfig;
-use fi_token::login::BrowserOpener;
-use fi_token::logout::{logout_command, run_logout, BROWSER_SIGNOUT_NOTE, REVOKE_INCOMPLETE};
-use fi_token::store::{keychain_account, MemoryStore, KEYCHAIN_SERVICE};
+use fi_auth::config::OidcConfig;
+use fi_auth::login::BrowserOpener;
+use fi_auth::logout::{logout_command, run_logout, BROWSER_SIGNOUT_NOTE, REVOKE_INCOMPLETE};
+use fi_auth::store::{keychain_account, MemoryStore, KEYCHAIN_SERVICE};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -201,11 +201,7 @@ fn logout_revoke_success_opens_end_session_and_deletes_local_state() {
     assert!(out.ok, "{}", out.stderr);
     assert_no_tokens(&out.stderr);
     assert!(!out.stderr.contains(REVOKE_INCOMPLETE), "{}", out.stderr);
-    assert!(
-        out.stderr.contains("fi-token: logged out"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.contains("fi-auth: logged out"), "{}", out.stderr);
     assert!(out.stderr.contains(BROWSER_SIGNOUT_NOTE), "{}", out.stderr);
     assert!(
         out.stderr.contains("opening your browser to sign out"),
@@ -364,11 +360,7 @@ fn logout_revoke_status(status: u16) {
         "{}",
         out.stderr
     );
-    assert!(
-        out.stderr.contains("fi-token: logged out"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.contains("fi-auth: logged out"), "{}", out.stderr);
     assert!(!cache.exists(), "cache survived a failed revoke");
     assert_eq!(store.peek(), None, "keychain survived a failed revoke");
     assert_eq!(out.urls.len(), 1, "end-session still opens");
@@ -415,7 +407,7 @@ fn logout_revoke_network_failure_deletes_local_state_and_warns() {
     assert!(ok, "{stderr}");
     assert_no_tokens(&stderr);
     assert!(stderr.contains(REVOKE_INCOMPLETE), "{stderr}");
-    assert!(stderr.contains("fi-token: logged out"), "{stderr}");
+    assert!(stderr.contains("fi-auth: logged out"), "{stderr}");
     assert!(opener.urls().is_empty(), "browser opened without discovery");
     assert!(!cache.exists());
     assert_eq!(store.peek(), None);
@@ -460,18 +452,14 @@ fn logout_local_only_skips_remote_calls() {
     assert_no_tokens(&out.stderr);
     assert!(!out.stderr.contains(REVOKE_INCOMPLETE), "{}", out.stderr);
     assert!(!out.stderr.contains("Fields Chat"), "{}", out.stderr);
-    assert!(
-        out.stderr.contains("fi-token: logged out"),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.contains("fi-auth: logged out"), "{}", out.stderr);
     assert!(!cache.exists());
     assert_eq!(store.peek(), None);
 }
 
 #[test]
 fn bin_help_documents_fresh_and_local_only() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .arg("help")
         .env_clear()
         .output()
@@ -479,7 +467,7 @@ fn bin_help_documents_fresh_and_local_only() {
     assert!(out.status.success());
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.starts_with("usage: fi-token "), "{err}");
+    assert!(err.starts_with("usage: fi-auth "), "{err}");
     assert!(err.contains("--fresh"), "{err}");
     assert!(err.contains("--local-only"), "{err}");
     assert!(err.contains("Fields Chat"), "{err}");
@@ -490,16 +478,16 @@ fn bin_help_documents_fresh_and_local_only() {
 fn bin_logout_local_only_does_not_call_the_issuer_or_print_tokens() {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .args(["logout", "--local-only"])
         .env_clear()
         .env("HOME", dir.path())
-        .env("FI_TOKEN_CACHE", &cache)
+        .env("FI_AUTH_CACHE", &cache)
         .env(
             "FIELDS_OIDC_ISSUER",
             "http://127.0.0.1:9/application/o/test/",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
         .output()
         .unwrap();
     assert!(out.stdout.is_empty());
@@ -523,7 +511,7 @@ fn bin_unknown_logout_and_login_flags_are_usage() {
         ["logout", "--local-only", "--extra"],
         ["login", "--fresh", "--extra"],
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+        let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
             .args(args)
             .env_clear()
             .output()
@@ -531,19 +519,19 @@ fn bin_unknown_logout_and_login_flags_are_usage() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty());
         let err = String::from_utf8(out.stderr).unwrap();
-        assert!(err.contains("usage: fi-token"), "{err}");
+        assert!(err.contains("usage: fi-auth"), "{err}");
         assert_no_tokens(&err);
     }
 }
 
 #[test]
 fn keychain_entry_is_per_client_and_issuer() {
-    assert_eq!(KEYCHAIN_SERVICE, "com.fieldsintelligence.fi-token");
+    assert_eq!(KEYCHAIN_SERVICE, "com.fieldsintelligence.fi-auth");
     assert_eq!(
         keychain_account(
-            "https://ai.fieldsintelligence.com/application/o/fi-token/",
-            "fi-token"
+            "https://ai.fieldsintelligence.com/application/o/fi-auth/",
+            "fi-auth"
         ),
-        "fi-token@https://ai.fieldsintelligence.com/application/o/fi-token/"
+        "fi-auth@https://ai.fieldsintelligence.com/application/o/fi-auth/"
     );
 }

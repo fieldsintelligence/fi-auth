@@ -59,7 +59,7 @@ assert_not_contains() {
 # Call an installer function in a child shell so `die` cannot abort this script
 # and installer helpers cannot overwrite this script's trap or functions.
 run_lib() {
-	FI_TOKEN_INSTALL_LIB=1 sh -c '
+	FI_AUTH_INSTALL_LIB=1 sh -c '
 		# shellcheck disable=SC1090
 		. "$1"
 		shift
@@ -75,10 +75,10 @@ test_os_arch_mapping() {
 	assert_eq "$(run_lib detect_target Darwin x86_64)" 'x86_64-apple-darwin' 'Darwin x86_64'
 	assert_eq "$(run_lib detect_target Linux x86_64)" 'x86_64-unknown-linux-musl' 'Linux x86_64'
 	assert_eq "$(run_lib detect_target Linux amd64)" 'x86_64-unknown-linux-musl' 'Linux amd64'
-	assert_eq "$(FI_TOKEN_LONG_BIT=64 run_lib detect_target Linux aarch64)" 'aarch64-unknown-linux-musl' 'Linux aarch64 64-bit userland'
-	assert_eq "$(FI_TOKEN_LONG_BIT=64 run_lib detect_target Linux arm64)" 'aarch64-unknown-linux-musl' 'Linux arm64 64-bit userland'
-	assert_eq "$(FI_TOKEN_LONG_BIT=32 run_lib detect_target Linux aarch64)" 'armv7-unknown-linux-musleabihf' 'Linux aarch64 32-bit userland'
-	assert_eq "$(FI_TOKEN_LONG_BIT=32 run_lib detect_target Linux arm64)" 'armv7-unknown-linux-musleabihf' 'Linux arm64 32-bit userland'
+	assert_eq "$(FI_AUTH_LONG_BIT=64 run_lib detect_target Linux aarch64)" 'aarch64-unknown-linux-musl' 'Linux aarch64 64-bit userland'
+	assert_eq "$(FI_AUTH_LONG_BIT=64 run_lib detect_target Linux arm64)" 'aarch64-unknown-linux-musl' 'Linux arm64 64-bit userland'
+	assert_eq "$(FI_AUTH_LONG_BIT=32 run_lib detect_target Linux aarch64)" 'armv7-unknown-linux-musleabihf' 'Linux aarch64 32-bit userland'
+	assert_eq "$(FI_AUTH_LONG_BIT=32 run_lib detect_target Linux arm64)" 'armv7-unknown-linux-musleabihf' 'Linux arm64 32-bit userland'
 	assert_eq "$(run_lib detect_target Linux armv7l)" 'armv7-unknown-linux-musleabihf' 'Linux armv7l'
 	assert_eq "$(run_lib detect_target Linux armv7)" 'armv7-unknown-linux-musleabihf' 'Linux armv7'
 	assert_eq "$(run_lib detect_target Linux armhf)" 'armv7-unknown-linux-musleabihf' 'Linux armhf'
@@ -86,13 +86,13 @@ test_os_arch_mapping() {
 }
 
 test_linux_userland_bitness() {
-	assert_eq "$(FI_TOKEN_LONG_BIT=32 run_lib host_long_bit)" '32' 'FI_TOKEN_LONG_BIT seam'
-	assert_eq "$(FI_TOKEN_LONG_BIT=64 run_lib host_long_bit)" '64' 'FI_TOKEN_LONG_BIT 64'
-	if err=$(FI_TOKEN_LONG_BIT='' run_lib host_long_bit 2>&1); then
-		fail 'empty FI_TOKEN_LONG_BIT should fail'
+	assert_eq "$(FI_AUTH_LONG_BIT=32 run_lib host_long_bit)" '32' 'FI_AUTH_LONG_BIT seam'
+	assert_eq "$(FI_AUTH_LONG_BIT=64 run_lib host_long_bit)" '64' 'FI_AUTH_LONG_BIT 64'
+	if err=$(FI_AUTH_LONG_BIT='' run_lib host_long_bit 2>&1); then
+		fail 'empty FI_AUTH_LONG_BIT should fail'
 	fi
-	assert_contains "$err" 'FI_TOKEN_LONG_BIT is empty' 'empty LONG_BIT message'
-	if err=$(FI_TOKEN_LONG_BIT=16 run_lib detect_target Linux aarch64 2>&1); then
+	assert_contains "$err" 'FI_AUTH_LONG_BIT is empty' 'empty LONG_BIT message'
+	if err=$(FI_AUTH_LONG_BIT=16 run_lib detect_target Linux aarch64 2>&1); then
 		fail 'unsupported LONG_BIT should fail'
 	fi
 	assert_contains "$err" 'unsupported userland bitness' 'unsupported LONG_BIT message'
@@ -120,9 +120,9 @@ test_unsupported_os_arch() {
 	if err=$(
 		HOME="$WORKDIR/home-unsupported" \
 			PATH="/usr/bin:/bin" \
-			FI_TOKEN_OS=FreeBSD \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_VERSION=v0.2.0 \
+			FI_AUTH_OS=FreeBSD \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_VERSION=v0.2.0 \
 			sh "$INSTALL_SH" 2>&1
 	); then
 		fail 'installer should exit non-zero on unsupported OS'
@@ -134,17 +134,17 @@ test_unsupported_os_arch() {
 # ---------------------------------------------------------------- version
 
 test_parse_release_tag() {
-	assert_eq "$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-token/releases/tag/v0.2.0')" \
+	assert_eq "$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-auth/releases/tag/v0.2.0')" \
 		'v0.2.0' 'plain tag URL'
-	assert_eq "$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-token/releases/tag/v0.2.0/')" \
+	assert_eq "$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-auth/releases/tag/v0.2.0/')" \
 		'v0.2.0' 'trailing slash'
-	assert_eq "$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-token/releases/tag/v1.2.3-rc.1')" \
+	assert_eq "$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-auth/releases/tag/v1.2.3-rc.1')" \
 		'v1.2.3-rc.1' 'pre-release tag'
-	if err=$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-token/releases/latest' 2>&1); then
+	if err=$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-auth/releases/latest' 2>&1); then
 		fail 'URL without /tag/ should fail'
 	fi
 	assert_contains "$err" 'could not parse a release tag' 'missing tag suffix'
-	if err=$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-token/releases/tag/latest' 2>&1); then
+	if err=$(run_lib parse_tag_from_url 'https://github.com/fieldsintelligence/fi-auth/releases/tag/latest' 2>&1); then
 		fail 'invalid tag in URL should fail'
 	fi
 	assert_contains "$err" 'valid tag' 'invalid tag in URL'
@@ -152,33 +152,33 @@ test_parse_release_tag() {
 }
 
 test_version_pinning_and_invalid() {
-	tag=$(FI_TOKEN_VERSION=v0.2.0 run_lib resolve_version)
+	tag=$(FI_AUTH_VERSION=v0.2.0 run_lib resolve_version)
 	assert_eq "$tag" 'v0.2.0' 'pinned version'
-	tag=$(FI_TOKEN_VERSION=v1.2.3-rc.1 run_lib resolve_version)
+	tag=$(FI_AUTH_VERSION=v1.2.3-rc.1 run_lib resolve_version)
 	assert_eq "$tag" 'v1.2.3-rc.1' 'pinned pre-release'
-	if err=$(FI_TOKEN_VERSION='' run_lib resolve_version 2>&1); then
-		fail 'empty FI_TOKEN_VERSION should fail'
+	if err=$(FI_AUTH_VERSION='' run_lib resolve_version 2>&1); then
+		fail 'empty FI_AUTH_VERSION should fail'
 	fi
-	assert_contains "$err" 'FI_TOKEN_VERSION must be a release tag' 'empty pin'
-	if err=$(FI_TOKEN_VERSION=0.2.0 run_lib resolve_version 2>&1); then
+	assert_contains "$err" 'FI_AUTH_VERSION must be a release tag' 'empty pin'
+	if err=$(FI_AUTH_VERSION=0.2.0 run_lib resolve_version 2>&1); then
 		fail 'tag without v should fail'
 	fi
-	assert_contains "$err" 'FI_TOKEN_VERSION must be a release tag' 'missing v prefix'
-	if err=$(FI_TOKEN_VERSION=latest run_lib resolve_version 2>&1); then
+	assert_contains "$err" 'FI_AUTH_VERSION must be a release tag' 'missing v prefix'
+	if err=$(FI_AUTH_VERSION=latest run_lib resolve_version 2>&1); then
 		fail 'non-tag pin should fail'
 	fi
-	assert_contains "$err" 'FI_TOKEN_VERSION must be a release tag' 'latest is not a tag'
-	if err=$(FI_TOKEN_VERSION='v0.2.0;id' run_lib resolve_version 2>&1); then
+	assert_contains "$err" 'FI_AUTH_VERSION must be a release tag' 'latest is not a tag'
+	if err=$(FI_AUTH_VERSION='v0.2.0;id' run_lib resolve_version 2>&1); then
 		fail 'tag with junk should fail'
 	fi
-	pass 'FI_TOKEN_VERSION pinning and invalid/empty failure'
+	pass 'FI_AUTH_VERSION pinning and invalid/empty failure'
 }
 
 # ---------------------------------------------------------------- fixtures
 
 TARGET_LINUX_X86='x86_64-unknown-linux-musl'
 PIN_TAG='v0.2.0'
-ARCHIVE_NAME="fi-token-${PIN_TAG}-${TARGET_LINUX_X86}.tar.gz"
+ARCHIVE_NAME="fi-auth-${PIN_TAG}-${TARGET_LINUX_X86}.tar.gz"
 
 make_stub_archive() {
 	dest_dir=$1
@@ -188,23 +188,23 @@ make_stub_archive() {
 	stage="$WORKDIR/stage-$tag-$target"
 	rm -rf "$stage"
 	mkdir -p "$stage"
-	cat >"$stage/fi-token" <<EOF
+	cat >"$stage/fi-auth" <<EOF
 #!/bin/sh
-printf 'fi-token-stub %s %s\\n' '$marker' "\$*"
+printf 'fi-auth-stub %s %s\\n' '$marker' "\$*"
 EOF
-	chmod 0755 "$stage/fi-token"
+	chmod 0755 "$stage/fi-auth"
 	printf 'license\n' >"$stage/LICENSE"
 	printf 'readme\n' >"$stage/README.md"
 	mkdir -p "$dest_dir"
-	archive="fi-token-${tag}-${target}.tar.gz"
-	tar -C "$stage" -czf "$dest_dir/$archive" fi-token LICENSE README.md
+	archive="fi-auth-${tag}-${target}.tar.gz"
+	tar -C "$stage" -czf "$dest_dir/$archive" fi-auth LICENSE README.md
 }
 
 write_sums() {
 	dir=$1
 	(
 		cd "$dir"
-		sha256sum fi-token-*.tar.gz >SHA256SUMS.txt
+		sha256sum fi-auth-*.tar.gz >SHA256SUMS.txt
 	)
 }
 
@@ -271,17 +271,17 @@ test_missing_hash_tool() {
 	if err=$(
 		PATH="$bindir" \
 			HOME="$WORKDIR/home-nohash" \
-			FI_TOKEN_VERSION="$PIN_TAG" \
-			FI_TOKEN_OS=Linux \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-			FI_TOKEN_INSTALL_DIR="$install_dir" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
 			sh "$INSTALL_SH" 2>&1
 	); then
 		fail 'missing hash tool should fail'
 	fi
 	assert_contains "$err" 'need sha256sum or shasum' 'missing hash tool message'
-	if [ -e "$install_dir/fi-token" ]; then
+	if [ -e "$install_dir/fi-auth" ]; then
 		fail 'missing hash tool must not install a binary'
 	fi
 	pass 'checksum verification fails closed when no hash tool is available'
@@ -298,14 +298,14 @@ test_local_archive_install() {
 		HOME="$home" \
 			PATH="/usr/bin:/bin" \
 			SHELL="/bin/zsh" \
-			FI_TOKEN_VERSION="$PIN_TAG" \
-			FI_TOKEN_OS=Linux \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-			FI_TOKEN_INSTALL_DIR="$install_dir" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
 			sh "$INSTALL_SH"
 	)
-	bin="$install_dir/fi-token"
+	bin="$install_dir/fi-auth"
 	[ -f "$bin" ] || fail 'installed binary is missing'
 	mode=$(file_mode "$bin")
 	assert_eq "$mode" '755' 'installed binary mode 0755'
@@ -313,10 +313,10 @@ test_local_archive_install() {
 	assert_eq "$dir_mode" '755' 'install directory mode 0755'
 	got=$("$bin" --version)
 	assert_contains "$got" 'linux-x86' 'installed stub runs and came from the linux x86_64 archive'
-	assert_contains "$out" "Installed fi-token $PIN_TAG" 'prints installed version'
-	assert_contains "$out" 'fi-token login' 'next step login'
-	assert_contains "$out" 'fi-token install grok' 'next step grok'
-	assert_contains "$out" 'fi-token install goose' 'next step goose'
+	assert_contains "$out" "Installed fi-auth $PIN_TAG" 'prints installed version'
+	assert_contains "$out" 'fi-auth login' 'next step login'
+	assert_contains "$out" 'fi-auth install grok' 'next step grok'
+	assert_contains "$out" 'fi-auth install goose' 'next step goose'
 	assert_contains "$out" 'is not on PATH' 'PATH guidance when install dir is absent from PATH'
 	assert_contains "$out" "$home/.zshrc" 'zsh rc file guidance'
 	assert_contains "$out" "source $home/.zshrc" 'tells the user how to reload the rc file'
@@ -330,17 +330,17 @@ test_local_archive_install() {
 	HOME="$home" \
 		PATH="$install_dir:/usr/bin:/bin" \
 		SHELL="/bin/bash" \
-		FI_TOKEN_VERSION="$PIN_TAG" \
-		FI_TOKEN_OS=Linux \
-		FI_TOKEN_ARCH=amd64 \
-		FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-		FI_TOKEN_INSTALL_DIR="$install_dir" \
+		FI_AUTH_VERSION="$PIN_TAG" \
+		FI_AUTH_OS=Linux \
+		FI_AUTH_ARCH=amd64 \
+		FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+		FI_AUTH_INSTALL_DIR="$install_dir" \
 		sh "$INSTALL_SH" >"$WORKDIR/reinstall.out"
 	got=$("$bin")
 	assert_contains "$got" 'linux-x86-replaced' 'atomic replace installs the new binary'
 	mode=$(file_mode "$bin")
 	assert_eq "$mode" '755' 'replaced binary stays mode 0755'
-	leftover=$(find "$install_dir" -name '.fi-token.*' -print)
+	leftover=$(find "$install_dir" -name '.fi-auth.*' -print)
 	assert_eq "$leftover" '' 'no leftover install temp file'
 	reout=$(cat "$WORKDIR/reinstall.out")
 	assert_not_contains "$reout" 'is not on PATH' 'no PATH guidance when install dir is already on PATH'
@@ -359,11 +359,11 @@ run_install() {
 		HOME="$home" \
 		PATH="$path_value" \
 		SHELL="$shell_path" \
-		FI_TOKEN_VERSION="$PIN_TAG" \
-		FI_TOKEN_OS=Linux \
-		FI_TOKEN_ARCH=x86_64 \
-		FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-		FI_TOKEN_INSTALL_DIR="$install_dir" \
+		FI_AUTH_VERSION="$PIN_TAG" \
+		FI_AUTH_OS=Linux \
+		FI_AUTH_ARCH=x86_64 \
+		FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+		FI_AUTH_INSTALL_DIR="$install_dir" \
 		"$@" \
 		sh "$INSTALL_SH"
 }
@@ -432,16 +432,16 @@ test_path_auto_appends_shell_rc_files() {
 		HOME="$home" \
 			PATH="/usr/bin:/bin" \
 			SHELL="/bin/zsh" \
-			FI_TOKEN_VERSION="$PIN_TAG" \
-			FI_TOKEN_OS=Linux \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
 			sh "$INSTALL_SH"
 	)
 	# The installer writes a literal $HOME and $PATH, so keep the single quotes.
 	# shellcheck disable=SC2016
 	default_line='export PATH="$HOME/.local/bin:$PATH"'
-	[ -x "$home/.local/bin/fi-token" ] || fail 'default install should place the binary in ~/.local/bin'
+	[ -x "$home/.local/bin/fi-auth" ] || fail 'default install should place the binary in ~/.local/bin'
 	# shellcheck disable=SC2016
 	assert_eq "$(count_export_lines "$home/.zshrc" "$default_line")" '1' 'default install writes the $HOME/.local/bin export'
 	assert_contains "$out" "$home/.local/bin" 'default install reports the default directory'
@@ -494,7 +494,7 @@ test_path_no_modify_opt_out() {
 	install_dir="$WORKDIR/path-optout-existing-bin"
 	printf '# keep me\n' >"$home/.zshrc"
 	before=$(cat "$home/.zshrc")
-	out=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin" FI_TOKEN_NO_MODIFY_PATH=1)
+	out=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin" FI_AUTH_NO_MODIFY_PATH=1)
 	after=$(cat "$home/.zshrc")
 	assert_eq "$after" "$before" 'opt-out leaves an existing rc file untouched'
 	assert_contains "$out" 'is not on PATH' 'opt-out still reports the PATH miss'
@@ -506,13 +506,13 @@ test_path_no_modify_opt_out() {
 	home="$WORKDIR/home-path-optout-missing"
 	mkdir -p "$home"
 	install_dir="$WORKDIR/path-optout-missing-bin"
-	out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin" FI_TOKEN_NO_MODIFY_PATH=1)
+	out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin" FI_AUTH_NO_MODIFY_PATH=1)
 	[ ! -e "$home/.bashrc" ] || fail 'opt-out must not create ~/.bashrc'
 	[ ! -e "$home/.zshrc" ] || fail 'opt-out must not create ~/.zshrc'
 	[ ! -e "$home/.profile" ] || fail 'opt-out must not create ~/.profile'
 	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'opt-out prints the manual export when the rc file is missing'
 	assert_contains "$out" "$home/.bashrc" 'opt-out names the bash rc file'
-	pass 'FI_TOKEN_NO_MODIFY_PATH=1 leaves the rc file untouched and prints manual instructions'
+	pass 'FI_AUTH_NO_MODIFY_PATH=1 leaves the rc file untouched and prints manual instructions'
 }
 
 test_path_already_on_path_does_not_modify_rc() {
@@ -549,7 +549,7 @@ test_path_write_failure_falls_back() {
 	else
 		fail 'install should succeed even when the rc file cannot be written'
 	fi
-	[ -x "$install_dir/fi-token" ] || fail 'binary should still be installed when rc update fails'
+	[ -x "$install_dir/fi-auth" ] || fail 'binary should still be installed when rc update fails'
 	assert_contains "$out" 'warning:' 'unwritable rc file prints a warning'
 	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'unwritable rc file falls back to manual instructions'
 	assert_contains "$out" "$home/.zshrc" 'fallback still names the rc file'
@@ -563,18 +563,18 @@ test_path_home_unset_falls_back() {
 		env -u HOME \
 			PATH="/usr/bin:/bin" \
 			SHELL="/bin/zsh" \
-			FI_TOKEN_VERSION="$PIN_TAG" \
-			FI_TOKEN_OS=Linux \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-			FI_TOKEN_INSTALL_DIR="$install_dir" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
 			sh "$INSTALL_SH" 2>&1
 	); then
 		:
 	else
-		fail 'install should succeed when HOME is unset and FI_TOKEN_INSTALL_DIR is set'
+		fail 'install should succeed when HOME is unset and FI_AUTH_INSTALL_DIR is set'
 	fi
-	[ -x "$install_dir/fi-token" ] || fail 'binary should still be installed when HOME is unset'
+	[ -x "$install_dir/fi-auth" ] || fail 'binary should still be installed when HOME is unset'
 	assert_contains "$out" 'warning:' 'unset HOME prints a warning'
 	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'unset HOME falls back to manual instructions'
 	pass 'unset HOME warns and falls back to manual PATH instructions'
@@ -593,24 +593,24 @@ test_mapping_selects_archive() {
 		if [ -n "$long_bit" ]; then
 			HOME="$home" \
 				PATH="/usr/bin:/bin" \
-				FI_TOKEN_VERSION="$PIN_TAG" \
-				FI_TOKEN_OS="$os" \
-				FI_TOKEN_ARCH="$arch" \
-				FI_TOKEN_LONG_BIT="$long_bit" \
-				FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-				FI_TOKEN_INSTALL_DIR="$dir" \
+				FI_AUTH_VERSION="$PIN_TAG" \
+				FI_AUTH_OS="$os" \
+				FI_AUTH_ARCH="$arch" \
+				FI_AUTH_LONG_BIT="$long_bit" \
+				FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+				FI_AUTH_INSTALL_DIR="$dir" \
 				sh "$INSTALL_SH" >/dev/null
 		else
 			HOME="$home" \
 				PATH="/usr/bin:/bin" \
-				FI_TOKEN_VERSION="$PIN_TAG" \
-				FI_TOKEN_OS="$os" \
-				FI_TOKEN_ARCH="$arch" \
-				FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-				FI_TOKEN_INSTALL_DIR="$dir" \
+				FI_AUTH_VERSION="$PIN_TAG" \
+				FI_AUTH_OS="$os" \
+				FI_AUTH_ARCH="$arch" \
+				FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+				FI_AUTH_INSTALL_DIR="$dir" \
 				sh "$INSTALL_SH" >/dev/null
 		fi
-		got=$("$dir/fi-token")
+		got=$("$dir/fi-auth")
 		assert_contains "$got" "$marker" "archive selected for $os $arch ${long_bit:+LONG_BIT=$long_bit}"
 	}
 	check_one Darwin arm64 darwin-arm
@@ -630,17 +630,17 @@ test_install_checksum_mismatch_does_not_install() {
 	if err=$(
 		HOME="$WORKDIR/home-bad" \
 			PATH="/usr/bin:/bin" \
-			FI_TOKEN_VERSION="$PIN_TAG" \
-			FI_TOKEN_OS=Linux \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-			FI_TOKEN_INSTALL_DIR="$install_dir" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
 			sh "$INSTALL_SH" 2>&1
 	); then
 		fail 'install with a bad checksum should fail'
 	fi
 	assert_contains "$err" 'checksum mismatch' 'install mismatch message'
-	if [ -e "$install_dir/fi-token" ]; then
+	if [ -e "$install_dir/fi-auth" ]; then
 		fail 'checksum mismatch must not install a binary'
 	fi
 	pass 'install fails closed on checksum mismatch and leaves no binary'
@@ -701,15 +701,15 @@ PY
 	out=$(
 		HOME="$home" \
 			PATH="/usr/bin:/bin:/usr/local/bin" \
-			FI_TOKEN_OS=Linux \
-			FI_TOKEN_ARCH=x86_64 \
-			FI_TOKEN_LATEST_URL="http://127.0.0.1:${port}/releases/latest" \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-			FI_TOKEN_INSTALL_DIR="$install_dir" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_LATEST_URL="http://127.0.0.1:${port}/releases/latest" \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
 			sh "$INSTALL_SH"
 	)
-	assert_contains "$out" "Installed fi-token $PIN_TAG" 'latest redirect resolved v0.2.0'
-	got=$("$install_dir/fi-token")
+	assert_contains "$out" "Installed fi-auth $PIN_TAG" 'latest redirect resolved v0.2.0'
+	got=$("$install_dir/fi-auth")
 	assert_contains "$got" 'linux-x86' 'latest install used the resolved tag archive'
 	pass 'latest version is resolved by following the releases/latest redirect'
 }

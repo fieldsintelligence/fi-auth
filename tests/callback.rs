@@ -1,4 +1,4 @@
-use fi_token::callback::*;
+use fi_auth::callback::*;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::thread;
@@ -184,7 +184,7 @@ fn location(resp: &str) -> String {
         .to_string()
 }
 
-const EXPIRED: &str = "This sign-in link has expired. Run fi-token login again.";
+const EXPIRED: &str = "This sign-in link has expired. Run fi-auth login again.";
 
 fn with_login_timeout(limits: Limits, login_timeout: Duration) -> Limits {
     Limits {

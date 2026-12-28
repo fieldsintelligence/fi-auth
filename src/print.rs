@@ -1,4 +1,4 @@
-//! `fi-token print`: cached access token, else a refresh through the
+//! `fi-auth --token`: cached access token, else a refresh through the
 //! keychain's refresh token, else fail closed.
 
 use crate::cache::{read_valid_token, write_cache, PrintError};
@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Wall-clock budget for a refresh (lock wait, discovery, token request).
-/// Kept well under the provider file's `timeout_seconds` (15), so `print`
+/// Kept well under the provider file's `timeout_seconds` (15), so `--token`
 /// gives up on its own before Goose kills it.
 pub const REFRESH_BUDGET: Duration = Duration::from_secs(8);
 

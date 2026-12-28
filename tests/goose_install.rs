@@ -3,11 +3,11 @@
 //! Fakes only: no DNS, no TCP, no real personal data.
 #![cfg(unix)]
 
-use fi_token::goose::{
+use fi_auth::goose::{
     build_provider_json, config_dir, install, install_from_template, provider_destination,
     write_provider_file, PROVIDER_TEMPLATE,
 };
-use fi_token::preflight::{Connector, Resolver};
+use fi_auth::preflight::{Connector, Resolver};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 #[cfg(unix)]
@@ -19,9 +19,9 @@ use std::time::Duration;
 const PUBLIC: &str = "209.97.151.153";
 const PRIVATE: &str = "192.168.1.1";
 #[cfg(windows)]
-const BIN: &str = r"C:\Program Files\fi-token\fi-token.exe";
+const BIN: &str = r"C:\Program Files\fi-auth\fi-auth.exe";
 #[cfg(not(windows))]
-const BIN: &str = "/opt/fi-token/bin/fi-token";
+const BIN: &str = "/opt/fi-auth/bin/fi-auth";
 
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     let map: HashMap<String, String> = pairs
@@ -143,12 +143,13 @@ fn destination_is_under_custom_providers() {
 
 #[test]
 fn provider_json_rewrites_command_with_serde() {
-    let bin = Path::new("/tmp/fi token/\"q\"|pipe&and\\slash/fi-token");
+    let bin = Path::new("/tmp/fi token/\"q\"|pipe&and\\slash/fi-auth");
     let (body, base_url) = build_provider_json(PROVIDER_TEMPLATE, bin).unwrap();
     assert!(base_url.starts_with("https://"), "{base_url}");
     let value: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(value["auth"]["command"], bin.to_str().unwrap());
-    assert_ne!(value["auth"]["command"], "fi-token");
+    assert_eq!(value["auth"]["args"], serde_json::json!(["--token"]));
+    assert_ne!(value["auth"]["command"], "fi-auth");
 }
 
 #[test]
@@ -197,7 +198,7 @@ fn install_writes_provider_after_preflight() {
 #[test]
 fn bin_override_is_written_into_auth_command() {
     let dir = tempfile::tempdir().unwrap();
-    let override_bin = Path::new("/custom/path/fi-token");
+    let override_bin = Path::new("/custom/path/fi-auth");
     let dest = install_ok(dir.path(), Some(override_bin));
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
@@ -264,7 +265,7 @@ fn non_https_base_url_is_rejected_before_preflight() {
 }
 
 fn bin_cmd(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-token"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-auth"));
     cmd.args(args).env_clear();
     cmd
 }
@@ -277,7 +278,7 @@ fn cli_goose_install_and_bin_are_accepted_flags() {
     assert!(usage.contains("install goose"), "{usage}");
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(
-        usage.contains("usage: fi-token [print|login|logout|password|mfa|preflight|install|help]"),
+        usage.contains("usage: fi-auth [--token] [login|logout|password|mfa|install|help]"),
         "{usage}"
     );
 }
@@ -287,16 +288,16 @@ fn cli_install_goose_with_and_without_bin_are_accepted() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         vec!["install", "goose"],
-        vec!["install", "goose", "--bin", "/abs/fi-token"],
+        vec!["install", "goose", "--bin", "/abs/fi-auth"],
     ] {
         let out = bin_cmd(&args)
             .env("HOME", dir.path())
             .env("GOOSE_PATH_ROOT", dir.path().join("goose-root"))
             .env(
                 "FIELDS_OIDC_ISSUER",
-                "https://192.168.1.1/application/o/fi-token/",
+                "https://192.168.1.1/application/o/fi-auth/",
             )
-            .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+            .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
             .output()
             .unwrap();
         assert_ne!(out.status.code(), Some(2), "{args:?}");
@@ -317,8 +318,8 @@ fn cli_invalid_goose_flags_exit_2() {
     for args in [
         vec!["install", "goose", "--bin"],
         vec!["install", "goose", "--unknown"],
-        vec!["install", "goose", "--bin", "/abs/fi-token", "extra"],
-        vec!["install", "goose", "-b", "/abs/fi-token"],
+        vec!["install", "goose", "--bin", "/abs/fi-auth", "extra"],
+        vec!["install", "goose", "-b", "/abs/fi-auth"],
         vec!["install", "goose", "--set-default"],
         vec!["install"],
         vec!["install", "unknown"],
@@ -327,7 +328,7 @@ fn cli_invalid_goose_flags_exit_2() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
-        assert!(err.contains("usage: fi-token"), "{args:?}: {err}");
+        assert!(err.contains("usage: fi-auth"), "{args:?}: {err}");
     }
 }
 
@@ -338,7 +339,7 @@ fn cli_missing_install_harness_is_a_usage_error() {
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("install requires a harness"), "{err}");
-    assert!(err.contains("usage: fi-token"), "{err}");
+    assert!(err.contains("usage: fi-auth"), "{err}");
 }
 
 #[test]
@@ -348,7 +349,7 @@ fn cli_unknown_install_harness_is_a_usage_error() {
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("unknown install target"), "{err}");
-    assert!(err.contains("usage: fi-token"), "{err}");
+    assert!(err.contains("usage: fi-auth"), "{err}");
 }
 
 #[test]
@@ -356,7 +357,7 @@ fn cli_old_goose_install_points_to_install_goose() {
     for args in [
         vec!["goose"],
         vec!["goose", "install"],
-        vec!["goose", "install", "--bin", "/abs/fi-token"],
+        vec!["goose", "install", "--bin", "/abs/fi-auth"],
         vec!["goose", "uninstall"],
     ] {
         let out = bin_cmd(&args).output().unwrap();
@@ -364,7 +365,7 @@ fn cli_old_goose_install_points_to_install_goose() {
         assert!(out.stdout.is_empty(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
         assert!(
-            err.contains("use 'fi-token install goose' instead"),
+            err.contains("use 'fi-auth install goose' instead"),
             "{args:?}: {err}"
         );
     }
@@ -373,7 +374,7 @@ fn cli_old_goose_install_points_to_install_goose() {
 #[test]
 fn cli_relative_bin_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin_cmd(&["install", "goose", "--bin", "relative/fi-token"])
+    let out = bin_cmd(&["install", "goose", "--bin", "relative/fi-auth"])
         .env("HOME", dir.path())
         .env("GOOSE_PATH_ROOT", dir.path().join("goose-root"))
         .output()
@@ -397,9 +398,9 @@ fn cli_preflight_failure_does_not_write() {
         .env("GOOSE_PATH_ROOT", &goose_root)
         .env(
             "FIELDS_OIDC_ISSUER",
-            "https://192.168.1.1/application/o/fi-token/",
+            "https://192.168.1.1/application/o/fi-auth/",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -415,4 +416,51 @@ fn cli_missing_home_fails_clearly() {
     assert!(!out.status.success());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("HOME"), "{err}");
+}
+
+#[test]
+fn install_goose_configures_token_flag_and_warns_on_stale_fi_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let stale_dir = dir.path().join("stale-bin");
+    std::fs::create_dir_all(&stale_dir).unwrap();
+    std::fs::write(stale_dir.join("fi-token"), b"stale").unwrap();
+    let resolver = FixedResolver::new(PUBLIC);
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let dest = install(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            (
+                "GOOSE_PATH_ROOT",
+                dir.path().join("goose-root").to_str().unwrap(),
+            ),
+            ("PATH", stale_dir.to_str().unwrap()),
+        ]),
+        None,
+        Path::new(BIN),
+        &resolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap();
+    let diag = String::from_utf8(diag).unwrap();
+    assert!(
+        diag.contains("stale") && diag.contains("fi-token"),
+        "expected a stale fi-token warning, got {diag:?}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+    assert_eq!(value["auth"]["args"], serde_json::json!(["--token"]));
+}
+
+#[test]
+fn install_goose_is_quiet_when_path_has_no_stale_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = install_ok(dir.path(), None);
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+    assert_eq!(value["auth"]["args"], serde_json::json!(["--token"]));
 }

@@ -6,12 +6,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Env var naming the cache file (absolute path).
-pub const ENV_CACHE: &str = "FI_TOKEN_CACHE";
-/// Exit status of `fi-token preflight --cache` when the path is not usable.
+pub const ENV_CACHE: &str = "FI_AUTH_CACHE";
+/// Exit status used when the cache path is not usable.
 pub const PREFLIGHT_CACHE_EXIT: u8 = 5;
-/// Longest token `print` will hand out.
+/// Longest token `--token` will hand out.
 pub const MAX_TOKEN_LEN: usize = 8 * 1024;
-/// Largest cache file `print` will read.
+/// Largest cache file `--token` will read.
 const MAX_CACHE_BYTES: u64 = 64 * 1024;
 
 /// What `login` stores. The refresh token is not here; it lives in the keychain.
@@ -85,32 +85,32 @@ pub enum PrintError {
 impl fmt::Display for PrintError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing => write!(f, "no cached token; run `fi-token login`"),
+            Self::Missing => write!(f, "no cached token; run `fi-auth login`"),
             Self::Unreadable => write!(f, "token cache is unreadable"),
             Self::NotRegularFile => write!(f, "token cache is not a regular file; refusing it"),
             Self::BadPermissions(m) => write!(
                 f,
-                "token cache has mode {m:o}; it must not be group/world accessible (chmod 600, or run `fi-token login` again)"
+                "token cache has mode {m:o}; it must not be group/world accessible (chmod 600, or run `fi-auth login` again)"
             ),
-            Self::Malformed => write!(f, "token cache is malformed; run `fi-token login`"),
-            Self::InvalidToken => write!(f, "cached token is not usable; run `fi-token login`"),
-            Self::Expired => write!(f, "cached token expired or about to; run `fi-token login`"),
+            Self::Malformed => write!(f, "token cache is malformed; run `fi-auth login`"),
+            Self::InvalidToken => write!(f, "cached token is not usable; run `fi-auth login`"),
+            Self::Expired => write!(f, "cached token expired or about to; run `fi-auth login`"),
             Self::NoCachePath => write!(
                 f,
                 "cannot locate the token cache (set HOME or {ENV_CACHE} to an absolute path)"
             ),
-            Self::NotLoggedIn => write!(f, "not logged in; run `fi-token login`"),
+            Self::NotLoggedIn => write!(f, "not logged in; run `fi-auth login`"),
             Self::KeychainUnavailable => write!(
                 f,
-                "keychain unavailable, cannot refresh; unlock it or run `fi-token login`"
+                "keychain unavailable, cannot refresh; unlock it or run `fi-auth login`"
             ),
             Self::RefreshRejected => write!(
                 f,
-                "session ended (refresh token rejected); run `fi-token login`"
+                "session ended (refresh token rejected); run `fi-auth login`"
             ),
             Self::RefreshFailed(why) => write!(f, "token refresh failed: {why}"),
             Self::Config(why) => write!(f, "config error: {why}"),
-            Self::SignInRequired => write!(f, "sign in again; run `fi-token login`"),
+            Self::SignInRequired => write!(f, "sign in again; run `fi-auth login`"),
         }
     }
 }
@@ -153,7 +153,7 @@ impl std::error::Error for CachePathError {}
 impl CachePathError {
     /// One stderr line. No token.
     pub fn stderr_line(self) -> String {
-        format!("fi-token: {self}")
+        format!("fi-auth: {self}")
     }
 }
 
@@ -171,12 +171,12 @@ fn platform_cache_base(env: &impl Fn(&str) -> Option<String>) -> Option<PathBuf>
 
 /// Cache path.
 ///
-/// `$FI_TOKEN_CACHE`, when set (including empty), must be absolute. A
+/// `$FI_AUTH_CACHE`, when set (including empty), must be absolute. A
 /// relative or empty value is [`CachePathError::NotAbsolute`] and does not
 /// fall back. `$XDG_CACHE_HOME` follows the XDG spec: a relative value is
-/// ignored. On Windows, falls back to `%LOCALAPPDATA%\fi-token\token.json`,
-/// then `%USERPROFILE%\.cache\fi-token\token.json`. Otherwise
-/// `$HOME/.cache/fi-token/token.json` when `HOME` is absolute.
+/// ignored. On Windows, falls back to `%LOCALAPPDATA%\fi-auth\token.json`,
+/// then `%USERPROFILE%\.cache\fi-auth\token.json`. Otherwise
+/// `$HOME/.cache/fi-auth/token.json` when `HOME` is absolute.
 pub fn default_cache_path(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, CachePathError> {
     if let Some(value) = env(ENV_CACHE) {
         let path = PathBuf::from(&value);
@@ -188,10 +188,10 @@ pub fn default_cache_path(env: impl Fn(&str) -> Option<String>) -> Result<PathBu
     let base = absolute(env("XDG_CACHE_HOME"))
         .or_else(|| platform_cache_base(&env))
         .ok_or(CachePathError::NoHome)?;
-    Ok(base.join("fi-token").join("token.json"))
+    Ok(base.join("fi-auth").join("token.json"))
 }
 
-/// Whether `login` or `preflight --cache` can use `path`.
+/// Whether `login` can use `path`.
 ///
 /// No keychain and no network: the signature takes neither a store nor a
 /// client. An existing regular file is left untouched. A symlink at `path`
@@ -214,7 +214,7 @@ pub fn check_cache_path(path: &Path) -> Result<(), String> {
     #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
-        Err("fi-token: cache path checks require Linux, macOS, or Windows".into())
+        Err("fi-auth: cache path checks require Linux, macOS, or Windows".into())
     }
 }
 
@@ -391,12 +391,12 @@ fn check_cache_path_unix(path: &Path) -> Result<(), String> {
             // Renamed over later. Do not follow it and do not chmod its target.
         } else if kind.is_dir() {
             return Err(format!(
-                "fi-token: cache path {}: is a directory",
+                "fi-auth: cache path {}: is a directory",
                 path.display()
             ));
         } else if !kind.is_file() {
             return Err(format!(
-                "fi-token: cache path {}: is not a regular file",
+                "fi-auth: cache path {}: is not a regular file",
                 path.display()
             ));
         }
@@ -406,54 +406,54 @@ fn check_cache_path_unix(path: &Path) -> Result<(), String> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .ok_or_else(|| {
             format!(
-                "fi-token: cache path {}: has no parent directory",
+                "fi-auth: cache path {}: has no parent directory",
                 path.display()
             )
         })?;
     prepare_cache_parent(parent).map_err(|err| match err {
         ParentError::Symlink(dir) => format!(
-            "fi-token: cache path {}: parent {} is a symlink",
+            "fi-auth: cache path {}: parent {} is a symlink",
             path.display(),
             dir.display()
         ),
         ParentError::NotDir(dir) => format!(
-            "fi-token: cache path {}: parent {} is not a directory",
+            "fi-auth: cache path {}: parent {} is not a directory",
             path.display(),
             dir.display()
         ),
         ParentError::Writable(dir) => format!(
-            "fi-token: cache path {}: ancestor {} is group or world writable",
+            "fi-auth: cache path {}: ancestor {} is group or world writable",
             path.display(),
             dir.display()
         ),
         ParentError::NotOwner(dir) => format!(
-            "fi-token: cache path {}: ancestor {} is not owned by root or the current user",
+            "fi-auth: cache path {}: ancestor {} is not owned by root or the current user",
             path.display(),
             dir.display()
         ),
         ParentError::Io { dir, err } => format!(
-            "fi-token: cache path {}: cannot create parent {}: {err}",
+            "fi-auth: cache path {}: cannot create parent {}: {err}",
             path.display(),
             dir.display()
         ),
     })?;
     let meta = std::fs::symlink_metadata(parent).map_err(|err| {
         format!(
-            "fi-token: cache path {}: cannot create parent {}: {err}",
+            "fi-auth: cache path {}: cannot create parent {}: {err}",
             path.display(),
             parent.display()
         )
     })?;
     if meta.file_type().is_symlink() {
         return Err(format!(
-            "fi-token: cache path {}: parent {} is a symlink",
+            "fi-auth: cache path {}: parent {} is a symlink",
             path.display(),
             parent.display()
         ));
     }
     if !meta.is_dir() {
         return Err(format!(
-            "fi-token: cache path {}: parent {} is not a directory",
+            "fi-auth: cache path {}: parent {} is not a directory",
             path.display(),
             parent.display()
         ));
@@ -462,14 +462,14 @@ fn check_cache_path_unix(path: &Path) -> Result<(), String> {
     let euid = unsafe { libc::geteuid() };
     if meta.uid() != euid {
         return Err(format!(
-            "fi-token: cache path {}: parent {} is not owned by the current user",
+            "fi-auth: cache path {}: parent {} is not owned by the current user",
             path.display(),
             parent.display()
         ));
     }
     if meta.mode() & 0o022 != 0 {
         return Err(format!(
-            "fi-token: cache path {}: parent {} is group or world writable",
+            "fi-auth: cache path {}: parent {} is group or world writable",
             path.display(),
             parent.display()
         ));
@@ -483,7 +483,7 @@ fn probe_private_file(path: &Path, parent: &Path) -> Result<(), String> {
         ".token.{}.probe",
         random_suffix().map_err(|err| {
             format!(
-                "fi-token: cache path {}: cannot create a private file in {}: {err}",
+                "fi-auth: cache path {}: cannot create a private file in {}: {err}",
                 path.display(),
                 parent.display()
             )
@@ -493,7 +493,7 @@ fn probe_private_file(path: &Path, parent: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(&tmp);
     opened.map_err(|err| {
         format!(
-            "fi-token: cache path {}: cannot create a private file in {}: {err}",
+            "fi-auth: cache path {}: cannot create a private file in {}: {err}",
             path.display(),
             parent.display()
         )
@@ -829,17 +829,17 @@ fn check_cache_path_windows(path: &Path) -> Result<(), String> {
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if is_reparse_point(&meta) {
             return Err(format!(
-                "fi-token: cache path {}: is a reparse point",
+                "fi-auth: cache path {}: is a reparse point",
                 path.display()
             ));
         } else if meta.is_dir() {
             return Err(format!(
-                "fi-token: cache path {}: is a directory",
+                "fi-auth: cache path {}: is a directory",
                 path.display()
             ));
         } else if !meta.is_file() {
             return Err(format!(
-                "fi-token: cache path {}: is not a regular file",
+                "fi-auth: cache path {}: is not a regular file",
                 path.display()
             ));
         }
@@ -849,12 +849,12 @@ fn check_cache_path_windows(path: &Path) -> Result<(), String> {
         .filter(|dir| !dir.as_os_str().is_empty())
         .ok_or_else(|| {
             format!(
-                "fi-token: cache path {}: has no parent directory",
+                "fi-auth: cache path {}: has no parent directory",
                 path.display()
             )
         })?;
     prepare_cache_parent_windows(parent)
-        .map_err(|err| format!("fi-token: cache path {}: {err}", path.display()))?;
+        .map_err(|err| format!("fi-auth: cache path {}: {err}", path.display()))?;
     tempfile::Builder::new()
         .prefix(".token.")
         .suffix(".probe")
@@ -862,7 +862,7 @@ fn check_cache_path_windows(path: &Path) -> Result<(), String> {
         .map(drop)
         .map_err(|err| {
             format!(
-                "fi-token: cache path {}: cannot create a private file in {}: {err}",
+                "fi-auth: cache path {}: cannot create a private file in {}: {err}",
                 path.display(),
                 parent.display()
             )
@@ -900,6 +900,6 @@ pub fn write_cache(path: &Path, token: &CachedToken) -> std::io::Result<()> {
 #[cfg(not(any(unix, windows)))]
 pub fn write_cache(_path: &Path, _token: &CachedToken) -> std::io::Result<()> {
     Err(std::io::Error::other(
-        "fi-token supports Linux, macOS, and Windows only",
+        "fi-auth supports Linux, macOS, and Windows only",
     ))
 }

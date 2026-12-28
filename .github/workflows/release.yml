@@ -1,4 +1,4 @@
-# Builds precompiled fi-token binaries for a release tag and attaches
+# Builds precompiled fi-auth binaries for a release tag and attaches
 # them, with SHA256SUMS.txt, to the GitHub Release. After that GitHub
 # Release succeeds, publishes the crate to crates.io on v* tag pushes,
 # or on manual dispatch when publish_crate is true. Runs on v* tag
@@ -194,7 +194,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bin="target/$TARGET/release/fi-token"
+          bin="target/$TARGET/release/fi-auth"
           file "$bin"
           readelf -l "$bin"
           if readelf -l "$bin" | grep -Eq 'INTERP|Requesting program interpreter'; then
@@ -208,10 +208,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="fi-token-${TAG}-${TARGET}"
+          name="fi-auth-${TAG}-${TARGET}"
           mkdir -p stage out
-          cp "target/$TARGET/release/fi-token" LICENSE README.md stage/
-          tar -C stage -czf "out/$name.tar.gz" fi-token LICENSE README.md
+          cp "target/$TARGET/release/fi-auth" LICENSE README.md stage/
+          tar -C stage -czf "out/$name.tar.gz" fi-auth LICENSE README.md
           tar -tzf "out/$name.tar.gz"
 
       - name: Package (zip)
@@ -219,10 +219,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="fi-token-${TAG}-${TARGET}"
+          name="fi-auth-${TAG}-${TARGET}"
           mkdir -p stage out
-          cp "target/$TARGET/release/fi-token.exe" LICENSE README.md stage/
-          (cd stage && 7z a -tzip "../out/$name.zip" fi-token.exe LICENSE README.md >/dev/null)
+          cp "target/$TARGET/release/fi-auth.exe" LICENSE README.md stage/
+          (cd stage && 7z a -tzip "../out/$name.zip" fi-auth.exe LICENSE README.md >/dev/null)
           7z l "out/$name.zip"
 
       - name: Upload the archive
@@ -256,18 +256,18 @@ jobs:
           set -euo pipefail
           cd assets
           expected=$(printf '%s\n' \
-            "fi-token-${TAG}-aarch64-apple-darwin.tar.gz" \
-            "fi-token-${TAG}-aarch64-unknown-linux-musl.tar.gz" \
-            "fi-token-${TAG}-armv7-unknown-linux-musleabihf.tar.gz" \
-            "fi-token-${TAG}-x86_64-apple-darwin.tar.gz" \
-            "fi-token-${TAG}-x86_64-pc-windows-msvc.zip" \
-            "fi-token-${TAG}-x86_64-unknown-linux-musl.tar.gz")
+            "fi-auth-${TAG}-aarch64-apple-darwin.tar.gz" \
+            "fi-auth-${TAG}-aarch64-unknown-linux-musl.tar.gz" \
+            "fi-auth-${TAG}-armv7-unknown-linux-musleabihf.tar.gz" \
+            "fi-auth-${TAG}-x86_64-apple-darwin.tar.gz" \
+            "fi-auth-${TAG}-x86_64-pc-windows-msvc.zip" \
+            "fi-auth-${TAG}-x86_64-unknown-linux-musl.tar.gz")
           actual=$(find . -maxdepth 1 -type f -printf "%f\n" | LC_ALL=C sort)
           if [ "$actual" != "$expected" ]; then
             printf 'unexpected assets:\n%s\n' "$actual" >&2
             exit 1
           fi
-          sha256sum fi-token-"$TAG"-* > SHA256SUMS.txt
+          sha256sum fi-auth-"$TAG"-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Attach the archives to the GitHub Release
@@ -275,9 +275,9 @@ jobs:
           set -euo pipefail
           cd assets
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" fi-token-"$TAG"-* SHA256SUMS.txt --clobber
+            gh release upload "$TAG" fi-auth-"$TAG"-* SHA256SUMS.txt --clobber
           else
-            gh release create "$TAG" fi-token-"$TAG"-* SHA256SUMS.txt --verify-tag --generate-notes --title "$TAG"
+            gh release create "$TAG" fi-auth-"$TAG"-* SHA256SUMS.txt --verify-tag --generate-notes --title "$TAG"
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name'
 

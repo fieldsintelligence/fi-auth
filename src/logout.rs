@@ -1,4 +1,4 @@
-//! `fi-token logout`: revoke at the issuer, end the browser session, then
+//! `fi-auth logout`: revoke at the issuer, end the browser session, then
 //! delete the keychain entry and the cache file.
 //!
 //! `--local-only` skips the issuer and the browser. Remote failures still
@@ -16,11 +16,11 @@ use std::path::Path;
 
 /// Printed when the refresh token was not revoked. Logout still exits 0 if
 /// the local delete succeeded.
-pub const REVOKE_INCOMPLETE: &str = "fi-token: warning: issuer revoke did not complete";
+pub const REVOKE_INCOMPLETE: &str = "fi-auth: warning: issuer revoke did not complete";
 
 /// Printed when logout opens (or prints) the provider's end-session URL.
 pub const BROWSER_SIGNOUT_NOTE: &str =
-    "fi-token: this also signs the browser out of other FI web apps (Fields Chat)";
+    "fi-auth: this also signs the browser out of other FI web apps (Fields Chat)";
 
 /// Store used when the keychain entry cannot be opened. Logout can still
 /// revoke an access token read from the cache and can still end the browser
@@ -86,11 +86,11 @@ pub fn logout_command(
     }
     match local {
         Ok(()) => {
-            let _ = writeln!(err, "fi-token: logged out");
+            let _ = writeln!(err, "fi-auth: logged out");
             true
         }
         Err(e) => {
-            let _ = writeln!(err, "fi-token: logout incomplete: {e}");
+            let _ = writeln!(err, "fi-auth: logout incomplete: {e}");
             false
         }
     }
@@ -196,14 +196,14 @@ fn end_browser_session(
     let Some(endpoint) = &endpoints.end_session_endpoint else {
         let _ = writeln!(
             err,
-            "fi-token: warning: issuer did not advertise end_session_endpoint; the browser session was not ended"
+            "fi-auth: warning: issuer did not advertise end_session_endpoint; the browser session was not ended"
         );
         return;
     };
     if let Err(e) = ensure_host(&config.issuer, endpoint, resolver, connector, err) {
         let _ = writeln!(
             err,
-            "fi-token: warning: browser session was not ended: {}",
+            "fi-auth: warning: browser session was not ended: {}",
             plain_reason(e)
         );
         return;
@@ -215,12 +215,12 @@ fn end_browser_session(
     let _ = writeln!(err, "{BROWSER_SIGNOUT_NOTE}");
     match opener.open(open_url.as_str()) {
         Ok(()) => {
-            let _ = writeln!(err, "fi-token: opening your browser to sign out");
+            let _ = writeln!(err, "fi-auth: opening your browser to sign out");
         }
         Err(_) => {
             let _ = writeln!(
                 err,
-                "fi-token: open this link in your browser to sign out:\n\n  {print_url}\n"
+                "fi-auth: open this link in your browser to sign out:\n\n  {print_url}\n"
             );
         }
     }
@@ -245,7 +245,7 @@ fn ensure_host(
 
 fn plain_reason(text: String) -> String {
     let text = text.replace(['\n', '\r'], " ");
-    text.strip_prefix("fi-token: ").unwrap_or(&text).to_string()
+    text.strip_prefix("fi-auth: ").unwrap_or(&text).to_string()
 }
 
 /// Removes token material from a warning. Short secrets are left alone so a

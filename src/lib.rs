@@ -1,7 +1,7 @@
-//! `fi-token`: Fields Intelligence OIDC login and short-lived access-token
+//! `fi-auth`: Fields Intelligence OIDC login and short-lived access-token
 //! printing for Goose and the grok CLI.
 //!
-//! - `print` (what Goose runs) prints the cached access token if it is
+//! - `--token` (what Goose runs) prints the cached access token if it is
 //!   present, well formed, private and unexpired; otherwise it tries one
 //!   refresh with the refresh token from the OS keychain. Any failure prints
 //!   nothing on stdout and exits non-zero (fail closed).
@@ -14,7 +14,8 @@
 //!   keep it. Otherwise `offline_access` is not requested. A refresh token
 //!   that arrives anyway is dropped, the cache is not written, and login
 //!   fails with [`messages::REFRESH_TOKEN_MAY_BE_LIVE`]. `login --fresh`
-//!   sends `prompt=login`.
+//!   first probes the browser session with `prompt=none`, then finishes
+//!   sign-in in the same tab.
 //! - `logout` revokes the refresh token at the issuer (RFC 7009), opens the
 //!   provider's end-session URL in the browser, then deletes the local cache
 //!   and the keychain entry. `--local-only` deletes only the local state.
@@ -27,12 +28,10 @@
 //! - `mfa register` opens the identity provider's WebAuthn enrollment page
 //!   in the browser so a YubiKey can be registered. The CLI never talks to
 //!   the key. After enrollment, run `login --fresh` to verify 2FA.
-//! - `preflight` checks that a host resolves to a public address (or a
-//!   reachable Fields mesh address) before login or install uses it.
-//!   `preflight --cache` checks only the cache path (no keychain, no
-//!   network) and exits [`cache::PREFLIGHT_CACHE_EXIT`] when it is not
-//!   usable. `print` does not resolve a host: Goose calls it on the hot
-//!   path, and a fresh cache is a local file read.
+//! - Internal preflight checks that a host resolves to a public address (or
+//!   a reachable Fields mesh address) before login or install uses it.
+//!   `--token` does not resolve a host: Goose calls it on the hot path, and
+//!   a fresh cache is a local file read.
 //! - `install goose` writes the Fields Intelligence custom provider file
 //!   into Goose's config directory, with `auth.command` set to this
 //!   binary's absolute path.
@@ -56,7 +55,7 @@ pub mod preflight;
 pub mod print;
 pub mod store;
 
-/// Seconds a token must still have left before `print` hands it out.
+/// Seconds a token must still have left before `--token` hands it out.
 ///
 /// The provider JSON sets Goose's `refresh_interval` to the same value, so
 /// a token Goose has cached is never past its expiry when it is sent.

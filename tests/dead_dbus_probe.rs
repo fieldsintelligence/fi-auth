@@ -4,14 +4,14 @@
 //! race with the test harness.
 #![cfg(target_os = "linux")]
 
-use fi_token::store::{KeyringStore, SecretStore};
+use fi_auth::store::{KeyringStore, SecretStore};
 use std::process::Command;
 
 const TEST_NAME: &str = "real_keychain_probe_returns_false_when_the_session_bus_is_dead";
 
 #[test]
 fn real_keychain_probe_returns_false_when_the_session_bus_is_dead() {
-    if std::env::var_os("FI_TOKEN_DEAD_DBUS_CHILD").is_some() {
+    if std::env::var_os("FI_AUTH_DEAD_DBUS_CHILD").is_some() {
         let store = KeyringStore::new("https://synthetic.invalid/dead-dbus/", "synthetic-client")
             .expect("constructing the keyring entry does not open the bus");
         assert!(
@@ -30,7 +30,7 @@ fn real_keychain_probe_returns_false_when_the_session_bus_is_dead() {
             "DBUS_SESSION_BUS_ADDRESS",
             format!("unix:path={}", sock.display()),
         )
-        .env("FI_TOKEN_DEAD_DBUS_CHILD", "1")
+        .env("FI_AUTH_DEAD_DBUS_CHILD", "1")
         .args(["--exact", TEST_NAME, "--test-threads=1", "--nocapture"])
         .output()
         .unwrap();

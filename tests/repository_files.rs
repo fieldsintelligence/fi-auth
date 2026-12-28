@@ -77,10 +77,10 @@ fn excluded_from_old_name_search(rel: &str) -> bool {
 
 // ---------------------------------------------------------------- Names
 
-/// PASS: Cargo.toml `[package].name` is `fi-token` and the only `[[bin]]`
-/// is named `fi-token`.
+/// PASS: Cargo.toml `[package].name` is `fi-auth` and the only `[[bin]]`
+/// is named `fi-auth`.
 #[test]
-fn cargo_package_and_bin_are_named_fi_token() {
+fn cargo_package_and_bin_are_named_fi_auth() {
     let toml = read("Cargo.toml");
     let mut section = String::new();
     let mut package_name = None;
@@ -105,13 +105,13 @@ fn cargo_package_and_bin_are_named_fi_token() {
     }
     assert_eq!(
         package_name.as_deref(),
-        Some("fi-token"),
-        "PASS needs Cargo.toml [package] name = \"fi-token\""
+        Some("fi-auth"),
+        "PASS needs Cargo.toml [package] name = \"fi-auth\""
     );
     assert_eq!(
         bin_names,
-        vec!["fi-token".to_string()],
-        "PASS needs exactly one [[bin]] named fi-token"
+        vec!["fi-auth".to_string()],
+        "PASS needs exactly one [[bin]] named fi-auth"
     );
 }
 
@@ -158,25 +158,25 @@ fn readme_has_no_old_name() {
 }
 
 /// PASS: config.example.json issuer is
-/// `https://ai.fieldsintelligence.com/application/o/fi-token/` and client_id is `fi-token`.
+/// `https://ai.fieldsintelligence.com/application/o/fi-auth/` and client_id is `fi-auth`.
 #[test]
-fn config_example_uses_fi_token_client_and_issuer() {
+fn config_example_uses_fi_auth_client_and_issuer() {
     let v: serde_json::Value = serde_json::from_str(&read("config.example.json")).unwrap();
     assert_eq!(
-        v["client_id"], "fi-token",
-        "PASS needs config.example.json client_id = fi-token"
+        v["client_id"], "fi-auth",
+        "PASS needs config.example.json client_id = fi-auth"
     );
     assert_eq!(
-        v["issuer"], "https://ai.fieldsintelligence.com/application/o/fi-token/",
-        "PASS needs config.example.json issuer = …/application/o/fi-token/"
+        v["issuer"], "https://ai.fieldsintelligence.com/application/o/fi-auth/",
+        "PASS needs config.example.json issuer = …/application/o/fi-auth/"
     );
 }
 
-/// PASS: provider JSON `auth.command` is `fi-token`, and provider identity
+/// PASS: provider JSON `auth.command` is `fi-auth`, and provider identity
 /// (name `custom_fields_gateway`, engine `openai`, first model `fields-core`)
 /// is unchanged. `fields-aux` is listed second. `fields-sec` is listed third.
 #[test]
-fn provider_json_command_is_fi_token_and_identity_is_kept() {
+fn provider_json_command_is_fi_auth_and_identity_is_kept() {
     let v: serde_json::Value =
         serde_json::from_str(&read("integrations/goose/custom_fields_gateway.json")).unwrap();
     assert_eq!(v["name"], "custom_fields_gateway", "provider id");
@@ -196,13 +196,13 @@ fn provider_json_command_is_fi_token_and_identity_is_kept() {
         "provider JSON lists fields-core, fields-aux, then fields-sec"
     );
     assert_eq!(
-        v["auth"]["command"], "fi-token",
-        "PASS needs provider JSON auth.command = fi-token"
+        v["auth"]["command"], "fi-auth",
+        "PASS needs provider JSON auth.command = fi-auth"
     );
     assert_eq!(
         v["auth"]["args"],
-        serde_json::json!(["print"]),
-        "auth.args stays [\"print\"]"
+        serde_json::json!(["--token"]),
+        "auth.args stays [\"--token\"]"
     );
 }
 
@@ -270,5 +270,34 @@ fn goose_install_is_native_rust() {
     assert!(
         !t.contains("other-client"),
         "PASS needs install goose not to name a foreign client id"
+    );
+}
+
+/// Remaining `fi-token` mentions are only the stale-binary warning and
+/// the tests that cover that warning.
+#[test]
+fn fi_token_remains_only_for_stale_binary_warning() {
+    let allowed = [
+        "src/install.rs",
+        "tests/goose_install.rs",
+        "tests/grok_build_install.rs",
+        "tests/repository_files.rs",
+    ];
+    let mut hits = Vec::new();
+    for rel in repo_files() {
+        let Ok(text) = std::fs::read_to_string(root().join(&rel)) else {
+            continue;
+        };
+        if !text.to_lowercase().contains("fi-token") && !text.to_lowercase().contains("fi_token") {
+            continue;
+        }
+        if allowed.contains(&rel.as_str()) {
+            continue;
+        }
+        hits.push(rel);
+    }
+    assert!(
+        hits.is_empty(),
+        "fi-token remains outside the stale-binary warning: {hits:?}"
     );
 }

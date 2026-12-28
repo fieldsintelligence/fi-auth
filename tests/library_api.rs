@@ -1,15 +1,15 @@
-//! Library constants and pure functions, through the crate root `fi_token`.
+//! Library constants and pure functions, through the crate root `fi_auth`.
 //!
 //! Hermetic: env is passed as closures, `MemoryStore` stands in for the
 //! keychain, the User-Agent check uses a loopback listener only.
 
-use fi_token::{cache, config, messages, oidc, store};
+use fi_auth::{cache, config, messages, oidc, store};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 const OLD_DASH: &str = concat!("fields", "-token");
 const OLD_ENV_PREFIX: &str = concat!("FIELDS", "_TOKEN_");
-const NEW_ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-token/";
+const NEW_ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-auth/";
 
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     let m: HashMap<String, String> = pairs
@@ -19,39 +19,36 @@ fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     move |k| m.get(k).cloned()
 }
 
-/// PASS: DEFAULT_CLIENT_ID is `fi-token` and DEFAULT_ISSUER is
-/// `https://ai.fieldsintelligence.com/application/o/fi-token/`.
+/// PASS: DEFAULT_CLIENT_ID is `fi-auth` and DEFAULT_ISSUER is
+/// `https://ai.fieldsintelligence.com/application/o/fi-auth/`.
 #[test]
-fn default_client_and_issuer_are_fi_token() {
+fn default_client_and_issuer_are_fi_auth() {
     assert_eq!(
         config::DEFAULT_CLIENT_ID,
-        "fi-token",
-        "PASS needs DEFAULT_CLIENT_ID = fi-token"
+        "fi-auth",
+        "PASS needs DEFAULT_CLIENT_ID = fi-auth"
     );
     assert_eq!(
         config::DEFAULT_ISSUER,
         NEW_ISSUER,
-        "PASS needs DEFAULT_ISSUER = …/o/fi-token/"
+        "PASS needs DEFAULT_ISSUER = …/o/fi-auth/"
     );
 }
 
 /// Env names unchanged, values default.
-/// PASS: with no env and no file, `config::load` yields client `fi-token`
-/// and issuer `…/application/o/fi-token/`.
+/// PASS: with no env and no file, `config::load` yields client `fi-auth`
+/// and issuer `…/application/o/fi-auth/`.
 #[test]
-fn load_with_nothing_set_uses_fi_token_defaults() {
+fn load_with_nothing_set_uses_fi_auth_defaults() {
     let c = config::load(env_of(&[]), None).unwrap();
-    assert_eq!(
-        c.client_id, "fi-token",
-        "PASS needs default client fi-token"
-    );
+    assert_eq!(c.client_id, "fi-auth", "PASS needs default client fi-auth");
     assert_eq!(
         c.issuer, NEW_ISSUER,
-        "PASS needs default issuer …/o/fi-token/"
+        "PASS needs default issuer …/o/fi-auth/"
     );
 }
 
-/// PASS: OIDC env names stay `FIELDS_OIDC_*`; config env is `FI_TOKEN_CONFIG`.
+/// PASS: OIDC env names stay `FIELDS_OIDC_*`; config env is `FI_AUTH_CONFIG`.
 #[test]
 fn env_names() {
     assert_eq!(
@@ -76,13 +73,13 @@ fn env_names() {
     );
     assert_eq!(
         config::ENV_CONFIG,
-        "FI_TOKEN_CONFIG",
-        "PASS needs FI_TOKEN_CONFIG"
+        "FI_AUTH_CONFIG",
+        "PASS needs FI_AUTH_CONFIG"
     );
     assert_eq!(
         cache::ENV_CACHE,
-        "FI_TOKEN_CACHE",
-        "PASS needs FI_TOKEN_CACHE"
+        "FI_AUTH_CACHE",
+        "PASS needs FI_AUTH_CACHE"
     );
 }
 
@@ -116,47 +113,47 @@ fn abs(rel: &str) -> String {
     }
 }
 
-/// PASS: config path is `$XDG_CONFIG_HOME/fi-token/config.json`, else
-/// `$HOME/.config/fi-token/config.json`.
+/// PASS: config path is `$XDG_CONFIG_HOME/fi-auth/config.json`, else
+/// `$HOME/.config/fi-auth/config.json`.
 #[test]
-fn config_folder_is_fi_token() {
+fn config_folder_is_fi_auth() {
     let xcfg = abs("x/cfg");
     let h = abs("h");
     assert_eq!(
         config::default_config_path(env_of(&[("XDG_CONFIG_HOME", &xcfg)])),
-        Some(PathBuf::from(&xcfg).join("fi-token").join("config.json")),
-        "PASS needs $XDG_CONFIG_HOME/fi-token/config.json"
+        Some(PathBuf::from(&xcfg).join("fi-auth").join("config.json")),
+        "PASS needs $XDG_CONFIG_HOME/fi-auth/config.json"
     );
     assert_eq!(
         config::default_config_path(env_of(&[("HOME", &h)])),
         Some(
             PathBuf::from(&h)
                 .join(".config")
-                .join("fi-token")
+                .join("fi-auth")
                 .join("config.json")
         ),
-        "PASS needs $HOME/.config/fi-token/config.json"
+        "PASS needs $HOME/.config/fi-auth/config.json"
     );
 }
 
-/// PASS: absolute FI_TOKEN_CONFIG wins; relative or empty falls back to the
+/// PASS: absolute FI_AUTH_CONFIG wins; relative or empty falls back to the
 /// XDG default; the old config env var is ignored.
 #[test]
-fn fi_token_config_env_behaviour() {
+fn fi_auth_config_env_behaviour() {
     let abs_c = abs("abs/c.json");
     let old_c = abs("old/c.json");
     let x = abs("x");
     let h = abs("h");
     assert_eq!(
-        config::default_config_path(env_of(&[("FI_TOKEN_CONFIG", &abs_c), ("HOME", &h)])),
+        config::default_config_path(env_of(&[("FI_AUTH_CONFIG", &abs_c), ("HOME", &h)])),
         Some(PathBuf::from(&abs_c)),
-        "PASS needs absolute FI_TOKEN_CONFIG honoured"
+        "PASS needs absolute FI_AUTH_CONFIG honoured"
     );
     for v in ["rel/c.json", ""] {
         assert_eq!(
-            config::default_config_path(env_of(&[("FI_TOKEN_CONFIG", v), ("XDG_CONFIG_HOME", &x)])),
-            Some(PathBuf::from(&x).join("fi-token").join("config.json")),
-            "PASS needs FI_TOKEN_CONFIG={v:?} to fall back to the XDG default"
+            config::default_config_path(env_of(&[("FI_AUTH_CONFIG", v), ("XDG_CONFIG_HOME", &x)])),
+            Some(PathBuf::from(&x).join("fi-auth").join("config.json")),
+            "PASS needs FI_AUTH_CONFIG={v:?} to fall back to the XDG default"
         );
     }
     let old = format!("{OLD_ENV_PREFIX}CONFIG");
@@ -165,15 +162,15 @@ fn fi_token_config_env_behaviour() {
         Some(
             PathBuf::from(&h)
                 .join(".config")
-                .join("fi-token")
+                .join("fi-auth")
                 .join("config.json")
         ),
         "PASS needs the old config env var ignored"
     );
 }
 
-/// PASS: cache path is `$XDG_CACHE_HOME/fi-token/token.json`, else
-/// `$HOME/.cache/fi-token/token.json`; FI_TOKEN_CACHE (absolute) wins; the
+/// PASS: cache path is `$XDG_CACHE_HOME/fi-auth/token.json`, else
+/// `$HOME/.cache/fi-auth/token.json`; FI_AUTH_CACHE (absolute) wins; the
 /// old cache env var is ignored.
 #[test]
 fn cache_folder_and_env() {
@@ -183,55 +180,55 @@ fn cache_folder_and_env() {
     let old_t = abs("old/t.json");
     assert_eq!(
         cache::default_cache_path(env_of(&[("XDG_CACHE_HOME", &xc)])).unwrap(),
-        PathBuf::from(&xc).join("fi-token").join("token.json"),
-        "PASS needs $XDG_CACHE_HOME/fi-token/token.json"
+        PathBuf::from(&xc).join("fi-auth").join("token.json"),
+        "PASS needs $XDG_CACHE_HOME/fi-auth/token.json"
     );
     assert_eq!(
         cache::default_cache_path(env_of(&[("HOME", &h)])).unwrap(),
         PathBuf::from(&h)
             .join(".cache")
-            .join("fi-token")
+            .join("fi-auth")
             .join("token.json"),
-        "PASS needs $HOME/.cache/fi-token/token.json"
+        "PASS needs $HOME/.cache/fi-auth/token.json"
     );
     assert_eq!(
-        cache::default_cache_path(env_of(&[("FI_TOKEN_CACHE", &abs_t), ("HOME", &h)])).unwrap(),
+        cache::default_cache_path(env_of(&[("FI_AUTH_CACHE", &abs_t), ("HOME", &h)])).unwrap(),
         PathBuf::from(&abs_t),
-        "PASS needs FI_TOKEN_CACHE honoured"
+        "PASS needs FI_AUTH_CACHE honoured"
     );
     let old = format!("{OLD_ENV_PREFIX}CACHE");
     assert_eq!(
         cache::default_cache_path(env_of(&[(old.as_str(), &old_t), ("HOME", &h)])).unwrap(),
         PathBuf::from(&h)
             .join(".cache")
-            .join("fi-token")
+            .join("fi-auth")
             .join("token.json"),
         "PASS needs the old cache env var ignored"
     );
 }
 
-/// PASS: keychain service `com.fieldsintelligence.fi-token`; probe account
-/// and value `fi-token-probe`; account format `{client_id}@{issuer}` kept.
+/// PASS: keychain service `com.fieldsintelligence.fi-auth`; probe account
+/// and value `fi-auth-probe`; account format `{client_id}@{issuer}` kept.
 #[test]
 fn keychain_names() {
     assert_eq!(
         store::KEYCHAIN_SERVICE,
-        "com.fieldsintelligence.fi-token",
+        "com.fieldsintelligence.fi-auth",
         "PASS needs new keychain service"
     );
     assert_eq!(
         store::PROBE_ACCOUNT,
-        "fi-token-probe",
-        "PASS needs probe account fi-token-probe"
+        "fi-auth-probe",
+        "PASS needs probe account fi-auth-probe"
     );
     assert_eq!(
         store::PROBE_VALUE,
-        "fi-token-probe",
-        "PASS needs probe value fi-token-probe"
+        "fi-auth-probe",
+        "PASS needs probe value fi-auth-probe"
     );
     assert_eq!(
-        store::keychain_account(NEW_ISSUER, "fi-token"),
-        format!("fi-token@{NEW_ISSUER}")
+        store::keychain_account(NEW_ISSUER, "fi-auth"),
+        format!("fi-auth@{NEW_ISSUER}")
     );
 }
 
@@ -251,29 +248,29 @@ fn no_source_names_the_old_keychain_service() {
     }
 }
 
-/// PASS: `REFRESH_TOKEN_MAY_BE_LIVE` starts with `fi-token: `.
+/// PASS: `REFRESH_TOKEN_MAY_BE_LIVE` starts with `fi-auth: `.
 #[test]
-fn message_prefix_is_fi_token() {
+fn message_prefix_is_fi_auth() {
     assert!(
-        messages::REFRESH_TOKEN_MAY_BE_LIVE.starts_with("fi-token: "),
-        "PASS needs the fi-token: prefix; got {:?}",
+        messages::REFRESH_TOKEN_MAY_BE_LIVE.starts_with("fi-auth: "),
+        "PASS needs the fi-auth: prefix; got {:?}",
         messages::REFRESH_TOKEN_MAY_BE_LIVE
     );
 }
 
 /// Cache-path error lines and print errors.
-/// PASS: CachePathError stderr lines start `fi-token: `; print error text
-/// says `run \`fi-token login\`` and never the old name.
+/// PASS: CachePathError stderr lines start `fi-auth: `; print error text
+/// says `run \`fi-auth login\`` and never the old name.
 #[test]
-fn cache_error_lines_use_fi_token() {
+fn cache_error_lines_use_fi_auth() {
     for e in [
         cache::CachePathError::NotAbsolute,
         cache::CachePathError::NoHome,
     ] {
         let l = e.stderr_line();
         assert!(
-            l.starts_with("fi-token: "),
-            "PASS needs fi-token: prefix; got {l:?}"
+            l.starts_with("fi-auth: "),
+            "PASS needs fi-auth: prefix; got {l:?}"
         );
         assert!(
             !l.to_lowercase().contains(OLD_DASH),
@@ -282,8 +279,8 @@ fn cache_error_lines_use_fi_token() {
     }
     let t = cache::PrintError::NotLoggedIn.to_string();
     assert!(
-        t.contains("fi-token login"),
-        "PASS needs `fi-token login` hint; got {t:?}"
+        t.contains("fi-auth login"),
+        "PASS needs `fi-auth login` hint; got {t:?}"
     );
 }
 
@@ -308,17 +305,17 @@ fn jwt(payload: serde_json::Value) -> String {
     )
 }
 
-/// PASS: under the default client, a token with azp/client_id `fi-token`
+/// PASS: under the default client, a token with azp/client_id `fi-auth`
 /// and a `sid` is Usable; one with `other-client` is ForeignClient.
 #[test]
-fn default_client_accepts_fi_token_and_refuses_other_client() {
+fn default_client_accepts_fi_auth_and_refuses_other_client() {
     let id = config::DEFAULT_CLIENT_ID;
-    let mine = jwt(serde_json::json!({"azp": "fi-token", "client_id": "fi-token", "sid": "s"}));
+    let mine = jwt(serde_json::json!({"azp": "fi-auth", "client_id": "fi-auth", "sid": "s"}));
     let theirs = jwt(serde_json::json!({"azp": "other-client", "sid": "s"}));
     assert_eq!(
         oidc::check_access_token(&mine, id),
         oidc::AccessTokenCheck::Usable,
-        "PASS needs fi-token azp Usable"
+        "PASS needs fi-auth azp Usable"
     );
     assert_eq!(
         oidc::check_access_token(&theirs, id),
@@ -327,10 +324,10 @@ fn default_client_accepts_fi_token_and_refuses_other_client() {
     );
 }
 
-/// PASS: the HTTP client sends `User-Agent: fi-token/<CARGO_PKG_VERSION>`
+/// PASS: the HTTP client sends `User-Agent: fi-auth/<CARGO_PKG_VERSION>`
 /// (observed on a loopback listener; no external network).
 #[test]
-fn user_agent_is_fi_token() {
+fn user_agent_is_fi_auth() {
     use std::io::{BufRead, BufReader, Write};
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -357,14 +354,14 @@ fn user_agent_is_fi_token() {
     let client = oidc::http_client().unwrap();
     let _ = oidc::fetch_discovery_within(
         &client,
-        &format!("http://127.0.0.1:{port}/application/o/fi-token/"),
+        &format!("http://127.0.0.1:{port}/application/o/fi-auth/"),
         std::time::Duration::from_secs(10),
     );
     let ua = h.join().unwrap();
     assert_eq!(
         ua,
-        Some(format!("fi-token/{}", env!("CARGO_PKG_VERSION"))),
-        "PASS needs User-Agent fi-token/<version>"
+        Some(format!("fi-auth/{}", env!("CARGO_PKG_VERSION"))),
+        "PASS needs User-Agent fi-auth/<version>"
     );
 }
 
@@ -374,14 +371,14 @@ fn user_agent_is_fi_token() {
 #[test]
 fn run_logout_is_local_and_single_store() {
     let d = tempfile::tempdir().unwrap();
-    let new_cache = d.path().join("fi-token").join("token.json");
+    let new_cache = d.path().join("fi-auth").join("token.json");
     let old_cache = d.path().join(OLD_DASH).join("token.json");
     for p in [&new_cache, &old_cache] {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, "{}").unwrap();
     }
     let s = store::MemoryStore::with("synthetic-refresh");
-    fi_token::logout::run_logout(Some(&new_cache), &s).unwrap();
+    fi_auth::logout::run_logout(Some(&new_cache), &s).unwrap();
     assert_eq!(s.peek(), None);
     assert!(!new_cache.exists());
     assert!(

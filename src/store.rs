@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// Keychain service name for the refresh token.
-pub const KEYCHAIN_SERVICE: &str = "com.fieldsintelligence.fi-token";
+pub const KEYCHAIN_SERVICE: &str = "com.fieldsintelligence.fi-auth";
 /// Keychain account used only to probe whether a secret can be stored.
 ///
 /// Distinct from [`keychain_account`]: it contains no `@`, so it cannot
 /// equal `{client_id}@{issuer}`.
-pub const PROBE_ACCOUNT: &str = "fi-token-probe";
+pub const PROBE_ACCOUNT: &str = "fi-auth-probe";
 /// Non-token value written by the probe. Not a credential.
-pub const PROBE_VALUE: &str = "fi-token-probe";
+pub const PROBE_VALUE: &str = "fi-auth-probe";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -197,7 +197,7 @@ fn probe_keyring_windows() -> bool {
 const WINDOWS_MAX_CHUNK_BYTES: usize = 2048;
 
 #[cfg(any(target_os = "windows", test))]
-const CHUNK_MANIFEST_PREFIX: &[u8] = b"fi-token:chunked:v1:";
+const CHUNK_MANIFEST_PREFIX: &[u8] = b"fi-auth:chunked:v1:";
 
 #[cfg(any(target_os = "windows", test))]
 const MAX_CHUNKS: usize = 1024;
@@ -299,7 +299,7 @@ fn set_chunked(
     for (i, chunk) in chunks.iter().enumerate() {
         backend.set_raw(&chunk_account(account, i), chunk)?;
     }
-    let manifest = format!("fi-token:chunked:v1:{}", chunks.len());
+    let manifest = format!("fi-auth:chunked:v1:{}", chunks.len());
     backend.set_raw(account, manifest.as_bytes())?;
     cleanup_chunks_from(backend, account, chunks.len(), old_count)?;
     Ok(())
@@ -468,7 +468,7 @@ mod chunk_tests {
     #[test]
     fn small_and_boundary_tokens_use_single_entry() {
         let backend = FakeRawBackend::default();
-        let account = "fi-token@https://idp.example/";
+        let account = "fi-auth@https://idp.example/";
 
         set_chunked(&backend, account, "short-token").unwrap();
         assert_eq!(backend.keys(), vec![account.to_string()]);
@@ -489,7 +489,7 @@ mod chunk_tests {
     #[test]
     fn large_tokens_chunk_round_trip_and_clean_up_on_overwrite_and_delete() {
         let backend = FakeRawBackend::default();
-        let account = "fi-token@https://idp.example/";
+        let account = "fi-auth@https://idp.example/";
 
         let long_4k = "x".repeat(4096) + "-tail";
         set_chunked(&backend, account, &long_4k).unwrap();
@@ -533,8 +533,8 @@ mod chunk_tests {
     #[test]
     fn secret_matching_manifest_prefix_round_trips_via_chunking() {
         let backend = FakeRawBackend::default();
-        let account = "fi-token@https://idp.example/";
-        let tricky = "fi-token:chunked:v1:99";
+        let account = "fi-auth@https://idp.example/";
+        let tricky = "fi-auth:chunked:v1:99";
 
         set_chunked(&backend, account, tricky).unwrap();
         assert_eq!(backend.keys().len(), 2); // primary manifest + 1 chunk
@@ -547,7 +547,7 @@ mod chunk_tests {
     #[test]
     fn missing_chunk_fails_closed() {
         let backend = FakeRawBackend::default();
-        let account = "fi-token@https://idp.example/";
+        let account = "fi-auth@https://idp.example/";
         let big = "z".repeat(WINDOWS_MAX_CHUNK_BYTES + 10);
 
         set_chunked(&backend, account, &big).unwrap();
