@@ -11,7 +11,8 @@
 //!   cannot be opened. The access token, its expiry, and the ID token (when
 //!   the issuer sends one) go to a 0600 file; the refresh token only to the
 //!   keychain, and only when that keychain can
-//!   keep it. Otherwise `offline_access` is not requested. A refresh token
+//!   keep it (Secret Service, the Linux kernel keyring, macOS Keychain, or
+//!   Windows Credential Manager). Otherwise `offline_access` is not requested. A refresh token
 //!   that arrives anyway is dropped, the cache is not written, and login
 //!   fails with [`messages::REFRESH_TOKEN_MAY_BE_LIVE`]. `--login --fresh`
 //!   first probes the browser session with `prompt=none`, then finishes

@@ -382,7 +382,11 @@ keychain entry are deleted after those steps. If the revocation endpoint
 is missing, the network fails, or the server returns a non-2xx status,
 logout still deletes the local state, prints
 `fi-auth: warning: issuer revoke did not complete: ...` on stderr, and
-exits 0. `fi-auth --logout --local-only` skips the issuer and the browser.
+exits 0. `fi-auth --logout --local-only` skips the issuer and the browser. If this
+host has no token store backend, that command still deletes the local cache
+file, prints `fi-auth: warning: no token store backend is available on this host`,
+and exits 0. If a store backend exists and `delete` fails, logout still
+removes the cache file and exits 1 with `logout incomplete`.
 
 `--password` never handles the password itself. It resolves a password-change
 URL, runs the same host preflight as `--login`, then opens the system browser
@@ -512,11 +516,19 @@ stderr, or a log.
 Linux, macOS, and Windows:
 
 - **macOS:** Refresh tokens use the macOS Keychain.
-- **Linux:** Refresh tokens use Secret Service (`org.freedesktop.secrets`).
-  The Linux build vendors libdbus, so `libdbus-1-dev` is not required.
-  Release binaries are static musl builds for x86_64, aarch64, and
+- **Linux:** Refresh tokens use Secret Service (`org.freedesktop.secrets`)
+  when that D-Bus service is available. On headless Linux and Raspberry Pi,
+  where Secret Service is often missing, `fi-auth` falls back to the Linux
+  kernel keyring (`keyutils`). Those kernel entries live in RAM and are
+  cleared on reboot, so run `fi-auth --login` again after a restart. The
+  Linux build vendors libdbus, so `libdbus-1-dev` is not required, and the
+  kernel-keyring path uses Linux syscalls rather than a `libkeyutils` C
+  library. Release binaries are static musl builds for x86_64, aarch64, and
   32-bit ARM (`armhf`), so they run on glibc and musl distros, including
   Raspberry Pi OS Bookworm and 32-bit Raspberry Pi OS on a 64-bit kernel.
+  If neither Secret Service nor the kernel keyring is available,
+  `fi-auth --logout --local-only` still removes the local token cache,
+  prints a warning, and exits 0.
 - **Windows:** Refresh tokens use Windows Credential Manager (with automatic
   chunking when a refresh token exceeds Windows's 2,560-byte credential blob
   limit). Cache and ancestor checks reject Windows reparse points (symlinks

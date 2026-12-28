@@ -20,12 +20,22 @@ pub const PROBE_VALUE: &str = "fi-auth-probe";
 pub enum StoreError {
     /// No keychain, locked keychain, no Secret Service, or any other failure.
     Unavailable(String),
+    /// This host has no reachable token-store backend at all.
+    NoBackend,
+}
+
+impl StoreError {
+    /// True when no token-store backend exists on this host.
+    pub fn is_no_backend(&self) -> bool {
+        matches!(self, Self::NoBackend)
+    }
 }
 
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unavailable(why) => write!(f, "keychain unavailable: {why}"),
+            Self::NoBackend => write!(f, "no token store backend is available"),
         }
     }
 }
@@ -50,12 +60,12 @@ pub fn keychain_account(issuer: &str, client_id: &str) -> String {
     format!("{client_id}@{issuer}")
 }
 
-/// The OS keychain: macOS Keychain, Linux Secret Service, or Windows
-/// Credential Manager.
+/// The OS keychain: macOS Keychain, Linux Secret Service with a kernel
+/// keyring fallback, or Windows Credential Manager.
 pub struct KeyringStore {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     entry: keyring::Entry,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     account: String,
 }
 
@@ -66,11 +76,18 @@ fn unavailable(e: keyring::Error) -> StoreError {
 }
 
 impl KeyringStore {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     pub fn new(issuer: &str, client_id: &str) -> Result<Self, StoreError> {
         let entry = keyring::Entry::new(KEYCHAIN_SERVICE, &keychain_account(issuer, client_id))
             .map_err(unavailable)?;
         Ok(Self { entry })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn new(issuer: &str, client_id: &str) -> Result<Self, StoreError> {
+        Ok(Self {
+            account: keychain_account(issuer, client_id),
+        })
     }
 
     #[cfg(target_os = "windows")]
@@ -83,13 +100,13 @@ impl KeyringStore {
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     pub fn new(_issuer: &str, _client_id: &str) -> Result<Self, StoreError> {
         Err(StoreError::Unavailable(
-            "only macOS Keychain, Linux Secret Service, and Windows Credential Manager are supported"
+            "only macOS Keychain, Linux Secret Service or kernel keyring, and Windows Credential Manager are supported"
                 .into(),
         ))
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "macos")]
 impl SecretStore for KeyringStore {
     fn get(&self) -> Result<Option<String>, StoreError> {
         match self.entry.get_password() {
@@ -112,11 +129,16 @@ impl SecretStore for KeyringStore {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn probe_keyring() -> bool {
     let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, PROBE_ACCOUNT) else {
         return false;
     };
+    probe_entry(&entry)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn probe_entry(entry: &keyring::Entry) -> bool {
     let wrote = entry.set_password(PROBE_VALUE).is_ok();
     let matched = wrote && entry.get_password().ok().as_deref() == Some(PROBE_VALUE);
     let removed = match entry.delete_credential() {
@@ -125,6 +147,287 @@ fn probe_keyring() -> bool {
         Err(_) => false,
     };
     wrote && matched && removed
+}
+
+/// Whether a Linux token-store backend can be reached.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackendPresence {
+    /// The backend answered a read.
+    Usable,
+    /// The backend exists but refused access (locked collection, prompt, …).
+    Locked,
+    /// The backend is not present on this host.
+    Absent,
+}
+
+/// One Linux secret backend: Secret Service or the kernel keyring.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) trait LinuxSecretBackend {
+    fn presence(&self, account: &str) -> BackendPresence;
+    fn get(&self, account: &str) -> Result<Option<String>, StoreError>;
+    fn set(&self, account: &str, secret: &str) -> Result<(), StoreError>;
+    fn delete(&self, account: &str) -> Result<(), StoreError>;
+    fn probe(&self) -> bool;
+}
+
+/// Secret Service is primary. The kernel keyring is used only when Secret
+/// Service is absent. A locked Secret Service stays fail-closed.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_get(
+    secret_service: &dyn LinuxSecretBackend,
+    kernel: &dyn LinuxSecretBackend,
+    account: &str,
+) -> Result<Option<String>, StoreError> {
+    match secret_service.presence(account) {
+        BackendPresence::Usable => match secret_service.get(account)? {
+            Some(secret) => Ok(Some(secret)),
+            None => match kernel.presence(account) {
+                BackendPresence::Usable => kernel.get(account),
+                BackendPresence::Locked | BackendPresence::Absent => Ok(None),
+            },
+        },
+        BackendPresence::Locked => secret_service.get(account),
+        BackendPresence::Absent => match kernel.presence(account) {
+            BackendPresence::Usable => kernel.get(account),
+            BackendPresence::Locked => kernel.get(account),
+            BackendPresence::Absent => Err(StoreError::NoBackend),
+        },
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_set(
+    secret_service: &dyn LinuxSecretBackend,
+    kernel: &dyn LinuxSecretBackend,
+    account: &str,
+    secret: &str,
+) -> Result<(), StoreError> {
+    match secret_service.presence(account) {
+        BackendPresence::Usable => {
+            secret_service.set(account, secret)?;
+            if kernel.presence(account) != BackendPresence::Absent {
+                let _ = kernel.delete(account);
+            }
+            Ok(())
+        }
+        BackendPresence::Locked => secret_service.set(account, secret),
+        BackendPresence::Absent => match kernel.presence(account) {
+            BackendPresence::Absent => Err(StoreError::NoBackend),
+            BackendPresence::Usable | BackendPresence::Locked => kernel.set(account, secret),
+        },
+    }
+}
+
+/// Deletes from every reachable backend so a stale refresh token cannot
+/// remain in Secret Service or the kernel keyring.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_delete(
+    secret_service: &dyn LinuxSecretBackend,
+    kernel: &dyn LinuxSecretBackend,
+    account: &str,
+) -> Result<(), StoreError> {
+    let ss = secret_service.presence(account);
+    let kr = kernel.presence(account);
+    if ss == BackendPresence::Absent && kr == BackendPresence::Absent {
+        return Err(StoreError::NoBackend);
+    }
+    let mut first_err = None;
+    if ss != BackendPresence::Absent {
+        if let Err(e) = secret_service.delete(account) {
+            first_err = Some(e);
+        }
+    }
+    if kr != BackendPresence::Absent {
+        if let Err(e) = kernel.delete(account) {
+            if first_err.is_none() {
+                first_err = Some(e);
+            }
+        }
+    }
+    match first_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_can_persist(
+    secret_service: &dyn LinuxSecretBackend,
+    kernel: &dyn LinuxSecretBackend,
+) -> bool {
+    if secret_service.probe() {
+        return true;
+    }
+    secret_service.presence(PROBE_ACCOUNT) == BackendPresence::Absent && kernel.probe()
+}
+
+#[cfg(target_os = "linux")]
+struct SecretServiceBackend;
+
+#[cfg(target_os = "linux")]
+struct KernelKeyringBackend;
+
+#[cfg(target_os = "linux")]
+fn classify_keyring_error(err: &keyring::Error) -> BackendPresence {
+    match err {
+        keyring::Error::NoEntry => BackendPresence::Usable,
+        keyring::Error::NoStorageAccess(_) => BackendPresence::Locked,
+        _ => BackendPresence::Absent,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn entry_get(entry: &keyring::Entry) -> Result<Option<String>, StoreError> {
+    match entry.get_password() {
+        Ok(s) => Ok(Some(s)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(unavailable(e)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn entry_delete(entry: &keyring::Entry) -> Result<(), StoreError> {
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(unavailable(e)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn secret_service_entry(account: &str) -> Result<keyring::Entry, StoreError> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(unavailable)
+}
+
+#[cfg(target_os = "linux")]
+fn kernel_entry(account: &str) -> Result<keyring::Entry, StoreError> {
+    let credential =
+        keyring::keyutils::KeyutilsCredential::new_with_target(None, KEYCHAIN_SERVICE, account)
+            .map_err(unavailable)?;
+    Ok(keyring::Entry::new_with_credential(Box::new(credential)))
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxSecretBackend for SecretServiceBackend {
+    fn presence(&self, account: &str) -> BackendPresence {
+        let Ok(entry) = secret_service_entry(account) else {
+            return BackendPresence::Absent;
+        };
+        match entry.get_password() {
+            Ok(_) => BackendPresence::Usable,
+            Err(e) => classify_keyring_error(&e),
+        }
+    }
+    fn get(&self, account: &str) -> Result<Option<String>, StoreError> {
+        entry_get(&secret_service_entry(account)?)
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), StoreError> {
+        secret_service_entry(account)?
+            .set_password(secret)
+            .map_err(unavailable)
+    }
+    fn delete(&self, account: &str) -> Result<(), StoreError> {
+        entry_delete(&secret_service_entry(account)?)
+    }
+    fn probe(&self) -> bool {
+        secret_service_entry(PROBE_ACCOUNT)
+            .ok()
+            .is_some_and(|entry| probe_entry(&entry))
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxSecretBackend for KernelKeyringBackend {
+    fn presence(&self, account: &str) -> BackendPresence {
+        let Ok(entry) = kernel_entry(account) else {
+            return BackendPresence::Absent;
+        };
+        match entry.get_password() {
+            Ok(_) | Err(keyring::Error::NoEntry) => BackendPresence::Usable,
+            Err(e) => classify_keyring_error(&e),
+        }
+    }
+    fn get(&self, account: &str) -> Result<Option<String>, StoreError> {
+        entry_get(&kernel_entry(account)?)
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), StoreError> {
+        kernel_entry(account)?
+            .set_password(secret)
+            .map_err(unavailable)
+    }
+    fn delete(&self, account: &str) -> Result<(), StoreError> {
+        entry_delete(&kernel_entry(account)?)
+    }
+    fn probe(&self) -> bool {
+        kernel_entry(PROBE_ACCOUNT)
+            .ok()
+            .is_some_and(|entry| probe_entry(&entry))
+    }
+}
+
+/// True when this process can open the Linux kernel keyring.
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub fn linux_kernel_keyring_reachable() -> bool {
+    KernelKeyringBackend.presence(PROBE_ACCOUNT) != BackendPresence::Absent
+}
+
+/// Kernel-keyring-only store used by persistence tests.
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub struct KernelKeyringStore {
+    account: String,
+}
+
+#[cfg(target_os = "linux")]
+impl KernelKeyringStore {
+    pub fn new(issuer: &str, client_id: &str) -> Result<Self, StoreError> {
+        if !linux_kernel_keyring_reachable() {
+            return Err(StoreError::Unavailable(
+                "Linux kernel keyring is not reachable".into(),
+            ));
+        }
+        Ok(Self {
+            account: keychain_account(issuer, client_id),
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl SecretStore for KernelKeyringStore {
+    fn get(&self) -> Result<Option<String>, StoreError> {
+        KernelKeyringBackend.get(&self.account)
+    }
+    fn set(&self, secret: &str) -> Result<(), StoreError> {
+        KernelKeyringBackend.set(&self.account, secret)
+    }
+    fn delete(&self) -> Result<(), StoreError> {
+        KernelKeyringBackend.delete(&self.account)
+    }
+    fn can_persist_refresh(&self) -> bool {
+        KernelKeyringBackend.probe()
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl SecretStore for KeyringStore {
+    fn get(&self) -> Result<Option<String>, StoreError> {
+        linux_get(&SecretServiceBackend, &KernelKeyringBackend, &self.account)
+    }
+    fn set(&self, secret: &str) -> Result<(), StoreError> {
+        linux_set(
+            &SecretServiceBackend,
+            &KernelKeyringBackend,
+            &self.account,
+            secret,
+        )
+    }
+    fn delete(&self) -> Result<(), StoreError> {
+        linux_delete(&SecretServiceBackend, &KernelKeyringBackend, &self.account)
+    }
+    fn can_persist_refresh(&self) -> bool {
+        linux_can_persist(&SecretServiceBackend, &KernelKeyringBackend)
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -378,6 +681,8 @@ pub struct MemoryStore {
     pub unavailable: AtomicBool,
     /// Only `set` fails.
     pub fail_set: AtomicBool,
+    /// No token-store backend exists on this host.
+    pub no_backend: AtomicBool,
 }
 
 impl MemoryStore {
@@ -393,6 +698,9 @@ impl MemoryStore {
     }
 
     fn check(&self) -> Result<(), StoreError> {
+        if self.no_backend.load(Ordering::SeqCst) {
+            return Err(StoreError::NoBackend);
+        }
         if self.unavailable.load(Ordering::SeqCst) {
             return Err(StoreError::Unavailable("fake store is unavailable".into()));
         }
@@ -556,5 +864,199 @@ mod chunk_tests {
             get_chunked(&backend, account),
             Err(StoreError::Unavailable(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod linux_backend_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct FakeBackend {
+        presence: BackendPresence,
+        value: Mutex<Option<String>>,
+        probe_ok: bool,
+        fail_delete: AtomicBool,
+        sets: AtomicUsize,
+        deletes: AtomicUsize,
+    }
+
+    impl FakeBackend {
+        fn new(presence: BackendPresence, value: Option<&str>, probe_ok: bool) -> Self {
+            Self {
+                presence,
+                value: Mutex::new(value.map(str::to_string)),
+                probe_ok,
+                fail_delete: AtomicBool::new(false),
+                sets: AtomicUsize::new(0),
+                deletes: AtomicUsize::new(0),
+            }
+        }
+
+        fn peek(&self) -> Option<String> {
+            self.value.lock().unwrap().clone()
+        }
+    }
+
+    impl LinuxSecretBackend for FakeBackend {
+        fn presence(&self, _account: &str) -> BackendPresence {
+            self.presence
+        }
+        fn get(&self, _account: &str) -> Result<Option<String>, StoreError> {
+            match self.presence {
+                BackendPresence::Absent => Err(StoreError::Unavailable("backend absent".into())),
+                BackendPresence::Locked => Err(StoreError::Unavailable("backend locked".into())),
+                BackendPresence::Usable => Ok(self.peek()),
+            }
+        }
+        fn set(&self, _account: &str, secret: &str) -> Result<(), StoreError> {
+            match self.presence {
+                BackendPresence::Usable => {
+                    self.sets.fetch_add(1, Ordering::SeqCst);
+                    *self.value.lock().unwrap() = Some(secret.to_string());
+                    Ok(())
+                }
+                BackendPresence::Locked => Err(StoreError::Unavailable("backend locked".into())),
+                BackendPresence::Absent => Err(StoreError::Unavailable("backend absent".into())),
+            }
+        }
+        fn delete(&self, _account: &str) -> Result<(), StoreError> {
+            self.deletes.fetch_add(1, Ordering::SeqCst);
+            if self.fail_delete.load(Ordering::SeqCst) {
+                return Err(StoreError::Unavailable("delete failed".into()));
+            }
+            match self.presence {
+                BackendPresence::Absent => Err(StoreError::Unavailable("backend absent".into())),
+                BackendPresence::Locked => Err(StoreError::Unavailable("backend locked".into())),
+                BackendPresence::Usable => {
+                    *self.value.lock().unwrap() = None;
+                    Ok(())
+                }
+            }
+        }
+        fn probe(&self) -> bool {
+            self.probe_ok && self.presence == BackendPresence::Usable
+        }
+    }
+
+    const ACCOUNT: &str = "fi-auth@https://idp.example/";
+
+    #[test]
+    fn secret_service_is_primary_when_usable() {
+        let ss = FakeBackend::new(BackendPresence::Usable, None, true);
+        let kernel = FakeBackend::new(BackendPresence::Usable, None, true);
+        linux_set(&ss, &kernel, ACCOUNT, "ss-token").unwrap();
+        assert_eq!(ss.peek().as_deref(), Some("ss-token"));
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(ss.sets.load(Ordering::SeqCst), 1);
+        assert_eq!(kernel.sets.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            linux_get(&ss, &kernel, ACCOUNT).unwrap().as_deref(),
+            Some("ss-token")
+        );
+        assert!(linux_can_persist(&ss, &kernel));
+    }
+
+    #[test]
+    fn kernel_keyring_is_used_when_secret_service_is_absent() {
+        let ss = FakeBackend::new(BackendPresence::Absent, None, false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, None, true);
+        linux_set(&ss, &kernel, ACCOUNT, "kernel-token").unwrap();
+        assert_eq!(ss.peek(), None);
+        assert_eq!(kernel.peek().as_deref(), Some("kernel-token"));
+        assert_eq!(
+            linux_get(&ss, &kernel, ACCOUNT).unwrap().as_deref(),
+            Some("kernel-token")
+        );
+        assert!(linux_can_persist(&ss, &kernel));
+    }
+
+    #[test]
+    fn no_backend_when_neither_store_is_reachable() {
+        let ss = FakeBackend::new(BackendPresence::Absent, None, false);
+        let kernel = FakeBackend::new(BackendPresence::Absent, None, false);
+        assert_eq!(linux_get(&ss, &kernel, ACCOUNT), Err(StoreError::NoBackend));
+        assert_eq!(
+            linux_set(&ss, &kernel, ACCOUNT, "unused"),
+            Err(StoreError::NoBackend)
+        );
+        assert_eq!(
+            linux_delete(&ss, &kernel, ACCOUNT),
+            Err(StoreError::NoBackend)
+        );
+        assert!(!linux_can_persist(&ss, &kernel));
+    }
+
+    #[test]
+    fn locked_secret_service_does_not_fall_back_to_kernel() {
+        let ss = FakeBackend::new(BackendPresence::Locked, Some("locked-token"), false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, None, true);
+        assert!(linux_set(&ss, &kernel, ACCOUNT, "new-token").is_err());
+        assert_eq!(kernel.peek(), None);
+        assert!(linux_get(&ss, &kernel, ACCOUNT).is_err());
+        assert!(!linux_can_persist(&ss, &kernel));
+    }
+
+    #[test]
+    fn get_reads_kernel_when_secret_service_has_no_entry() {
+        let ss = FakeBackend::new(BackendPresence::Usable, None, true);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("kernel-token"), true);
+        assert_eq!(
+            linux_get(&ss, &kernel, ACCOUNT).unwrap().as_deref(),
+            Some("kernel-token")
+        );
+    }
+
+    #[test]
+    fn get_prefers_secret_service_over_kernel() {
+        let ss = FakeBackend::new(BackendPresence::Usable, Some("ss-token"), true);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("kernel-token"), true);
+        assert_eq!(
+            linux_get(&ss, &kernel, ACCOUNT).unwrap().as_deref(),
+            Some("ss-token")
+        );
+    }
+
+    #[test]
+    fn set_on_secret_service_clears_a_stale_kernel_copy() {
+        let ss = FakeBackend::new(BackendPresence::Usable, None, true);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("stale-kernel"), true);
+        linux_set(&ss, &kernel, ACCOUNT, "ss-token").unwrap();
+        assert_eq!(ss.peek().as_deref(), Some("ss-token"));
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn delete_cleans_both_reachable_backends() {
+        let ss = FakeBackend::new(BackendPresence::Usable, Some("ss-token"), true);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("kernel-token"), true);
+        linux_delete(&ss, &kernel, ACCOUNT).unwrap();
+        assert_eq!(ss.peek(), None);
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(ss.deletes.load(Ordering::SeqCst), 1);
+        assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn delete_still_clears_kernel_when_secret_service_delete_fails() {
+        let ss = FakeBackend::new(BackendPresence::Usable, Some("ss-token"), true);
+        ss.fail_delete.store(true, Ordering::SeqCst);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("kernel-token"), true);
+        let err = linux_delete(&ss, &kernel, ACCOUNT).unwrap_err();
+        assert!(matches!(err, StoreError::Unavailable(_)));
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn delete_cleans_kernel_when_secret_service_is_absent() {
+        let ss = FakeBackend::new(BackendPresence::Absent, Some("ss-token"), false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("kernel-token"), true);
+        linux_delete(&ss, &kernel, ACCOUNT).unwrap();
+        assert_eq!(ss.peek().as_deref(), Some("ss-token"));
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(ss.deletes.load(Ordering::SeqCst), 0);
+        assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
     }
 }

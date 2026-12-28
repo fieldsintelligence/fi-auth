@@ -37,14 +37,15 @@ url = "2.5"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Refresh tokens live only in the OS keychain. Same crate and features as
-# upstream Goose's system-keyring support; `vendored` builds libdbus from
-# source, so no libdbus-1-dev is needed on Linux.
+# Refresh tokens live only in the OS keychain. Same crate as upstream Goose's
+# system-keyring support; `vendored` builds libdbus from source, so no
+# libdbus-1-dev is needed on Linux. `linux-native` adds the kernel keyring
+# (`linux-keyutils` syscalls, no libkeyutils C link) as a headless fallback.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust", "vendored"] }
+keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "linux-native", "crypto-rust", "vendored"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }

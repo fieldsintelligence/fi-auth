@@ -5,7 +5,9 @@ mod common;
 use common::MockServer;
 use fi_auth::config::OidcConfig;
 use fi_auth::login::BrowserOpener;
-use fi_auth::logout::{logout_command, run_logout, BROWSER_SIGNOUT_NOTE, REVOKE_INCOMPLETE};
+use fi_auth::logout::{
+    logout_command, run_logout, BROWSER_SIGNOUT_NOTE, NO_TOKEN_STORE_WARNING, REVOKE_INCOMPLETE,
+};
 use fi_auth::store::{keychain_account, MemoryStore, KEYCHAIN_SERVICE};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -44,6 +46,61 @@ fn logout_removes_the_file_even_if_keychain_fails() {
     assert!(!p.exists());
     assert!(e.contains("keychain"));
     assert!(!e.contains("synthetic-refresh-token"));
+}
+
+#[test]
+fn logout_local_only_succeeds_with_warning_when_no_token_store_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_file(dir.path(), true);
+    let store = MemoryStore::with(RT);
+    store.no_backend.store(true, Ordering::SeqCst);
+    let opener = Rec::ok();
+    let mut err = Vec::new();
+    let ok = logout_command(
+        &cfg("http://127.0.0.1:9"),
+        Some(&cache),
+        &store,
+        true,
+        &opener,
+        &common::PublicResolver,
+        &common::NoConnector,
+        &mut err,
+    );
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(ok, "{stderr}");
+    assert!(!cache.exists());
+    assert!(stderr.contains(NO_TOKEN_STORE_WARNING), "{stderr}");
+    assert!(stderr.contains("fi-auth: logged out"), "{stderr}");
+    assert!(!stderr.contains("logout incomplete"), "{stderr}");
+    assert_no_tokens(&stderr);
+    assert!(opener.urls().is_empty());
+}
+
+#[test]
+fn logout_local_only_fails_when_an_existing_store_cannot_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = cache_file(dir.path(), true);
+    let store = MemoryStore::with(RT);
+    store.unavailable.store(true, Ordering::SeqCst);
+    let opener = Rec::ok();
+    let mut err = Vec::new();
+    let ok = logout_command(
+        &cfg("http://127.0.0.1:9"),
+        Some(&cache),
+        &store,
+        true,
+        &opener,
+        &common::PublicResolver,
+        &common::NoConnector,
+        &mut err,
+    );
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(!ok, "{stderr}");
+    assert!(!cache.exists());
+    assert!(stderr.contains("logout incomplete"), "{stderr}");
+    assert!(stderr.contains("keychain"), "{stderr}");
+    assert!(!stderr.contains(NO_TOKEN_STORE_WARNING), "{stderr}");
+    assert_no_tokens(&stderr);
 }
 
 const RT: &str = "synthetic-refresh-token";
@@ -500,9 +557,17 @@ fn bin_logout_local_only_does_not_call_the_issuer_or_print_tokens() {
     assert!(!err.contains("Fields Chat"), "{err}");
     assert!(!cache.exists(), "cache remains: {err}");
     assert!(
+        out.status.success() || err.contains("logout incomplete"),
+        "{err}"
+    );
+    assert!(
         err.contains("logged out") || err.contains("logout incomplete"),
         "{err}"
     );
+    if err.contains("no token store backend is available") {
+        assert!(out.status.success(), "{err}");
+        assert!(err.contains("logged out"), "{err}");
+    }
 }
 
 #[test]
