@@ -63,12 +63,20 @@ fn apache_license_file_is_present() {
 fn readme_covers_goose_and_grok_install() {
     let readme = read("README.md");
     assert!(
-        readme.contains("fi-auth install goose"),
-        "README.md must document fi-auth install goose"
+        readme.contains("fi-auth --install goose"),
+        "README.md must document fi-auth --install goose"
     );
     assert!(
-        readme.contains("fi-auth install grok"),
-        "README.md must document fi-auth install grok"
+        readme.contains("fi-auth --install grok"),
+        "README.md must document fi-auth --install grok"
+    );
+    assert!(
+        !readme.contains("fi-auth install goose"),
+        "README.md must not document the old fi-auth install goose command"
+    );
+    assert!(
+        !readme.contains("fi-auth install grok"),
+        "README.md must not document the old fi-auth install grok command"
     );
     assert!(
         !readme.contains("fi-auth goose install"),

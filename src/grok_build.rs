@@ -1,6 +1,6 @@
 //! Install the Fields Intelligence models for the grok-build CLI.
 //!
-//! `fi-auth install grok` merges `[auth_provider.fields]`,
+//! `fi-auth --install grok` merges `[auth_provider.fields]`,
 //! `[model.fields-core]`, `[model.fields-aux]`, `[model.fields-sec]`, and,
 //! when needed, `[models].default` into `$HOME/.grok/config.toml`. That file
 //! is shared with the user's other grok-build settings, so the merge uses
@@ -61,14 +61,14 @@ pub fn config_path(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, Stri
     }
 }
 
-/// Parsed `install grok` flags.
+/// Parsed `--install grok` flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstallArgs<'a> {
     pub bin: Option<&'a str>,
     pub set_default: bool,
 }
 
-/// Parse flags after `install grok`. `--bin PATH` and `--set-default`
+/// Parse flags for `--install grok`. `--bin PATH` and `--set-default`
 /// may appear in either order. Unknown, duplicate, or missing-value flags
 /// are rejected.
 pub fn parse_install_args<'a>(args: &'a [&'a str]) -> Option<InstallArgs<'a>> {

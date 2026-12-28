@@ -455,8 +455,8 @@ function Invoke-FiAuthInstall {
         Write-Output ''
         Write-Output 'Next steps:'
         Write-Output '  fi-auth login'
-        Write-Output '  fi-auth install grok'
-        Write-Output '  fi-auth install goose'
+        Write-Output '  fi-auth --install grok'
+        Write-Output '  fi-auth --install goose'
     } finally {
         if (-not [string]::IsNullOrEmpty($workdir) -and (Test-Path -LiteralPath $workdir)) {
             Remove-Item -LiteralPath $workdir -Recurse -Force -ErrorAction SilentlyContinue

@@ -402,7 +402,7 @@ fn bin_version_flags_print_package_version() {
         assert!(out.status.success(), "{flag}");
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "fi-auth 0.4.0\n",
+            "fi-auth 0.4.1\n",
             "{flag}"
         );
         assert!(out.stderr.is_empty(), "{flag}");
@@ -418,6 +418,25 @@ fn bin_preflight_subcommand_is_rejected() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn bin_install_subcommand_is_rejected() {
+    for args in [
+        vec!["install"],
+        vec!["install", "grok"],
+        vec!["install", "goose"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+            .args(&args)
+            .env_clear()
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("usage: fi-auth"), "{args:?}: {err}");
+    }
 }
 
 #[test]

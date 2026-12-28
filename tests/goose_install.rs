@@ -275,10 +275,12 @@ fn cli_goose_install_and_bin_are_accepted_flags() {
     let help = bin_cmd(&["help"]).output().unwrap();
     assert!(help.status.success());
     let usage = String::from_utf8(help.stderr).unwrap();
-    assert!(usage.contains("install goose"), "{usage}");
+    assert!(usage.contains("--install goose"), "{usage}");
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(
-        usage.contains("usage: fi-auth [--token] [login|logout|password|mfa|install|help]"),
+        usage.contains(
+            "usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]"
+        ),
         "{usage}"
     );
 }
@@ -287,8 +289,10 @@ fn cli_goose_install_and_bin_are_accepted_flags() {
 fn cli_install_goose_with_and_without_bin_are_accepted() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
-        vec!["install", "goose"],
-        vec!["install", "goose", "--bin", "/abs/fi-auth"],
+        vec!["--install", "goose"],
+        vec!["--install", "goose", "--bin", "/abs/fi-auth"],
+        vec!["--bin", "/abs/fi-auth", "--install", "goose"],
+        vec!["--install", "--bin", "/abs/fi-auth", "goose"],
     ] {
         let out = bin_cmd(&args)
             .env("HOME", dir.path())
@@ -316,13 +320,21 @@ fn cli_install_goose_with_and_without_bin_are_accepted() {
 #[test]
 fn cli_invalid_goose_flags_exit_2() {
     for args in [
-        vec!["install", "goose", "--bin"],
-        vec!["install", "goose", "--unknown"],
-        vec!["install", "goose", "--bin", "/abs/fi-auth", "extra"],
-        vec!["install", "goose", "-b", "/abs/fi-auth"],
-        vec!["install", "goose", "--set-default"],
+        vec!["--install", "goose", "--bin"],
+        vec!["--install", "goose", "--unknown"],
+        vec!["--install", "goose", "--bin", "/abs/fi-auth", "extra"],
+        vec!["--install", "goose", "-b", "/abs/fi-auth"],
+        vec!["--install", "goose", "--set-default"],
+        vec!["--install"],
+        vec!["--install", "unknown"],
         vec!["install"],
+        vec!["install", "goose"],
         vec!["install", "unknown"],
+        vec!["--bin", "/abs/fi-auth"],
+        vec!["--set-default"],
+        vec!["--token", "--install", "goose"],
+        vec!["--install", "goose", "login"],
+        vec!["login", "--install", "goose"],
     ] {
         let out = bin_cmd(&args).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}");
@@ -334,17 +346,37 @@ fn cli_invalid_goose_flags_exit_2() {
 
 #[test]
 fn cli_missing_install_harness_is_a_usage_error() {
-    let out = bin_cmd(&["install"]).output().unwrap();
+    let out = bin_cmd(&["--install"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("install requires a harness"), "{err}");
+    assert!(err.contains("--install requires a harness"), "{err}");
     assert!(err.contains("usage: fi-auth"), "{err}");
 }
 
 #[test]
+fn cli_bare_install_subcommand_is_rejected() {
+    for args in [
+        vec!["install"],
+        vec!["install", "goose"],
+        vec!["install", "grok"],
+    ] {
+        let out = bin_cmd(&args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("usage: fi-auth"), "{args:?}: {err}");
+        assert!(
+            !err.contains("install requires a harness"),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("unknown install target"), "{args:?}: {err}");
+    }
+}
+
+#[test]
 fn cli_unknown_install_harness_is_a_usage_error() {
-    let out = bin_cmd(&["install", "unknown"]).output().unwrap();
+    let out = bin_cmd(&["--install", "unknown"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
@@ -365,7 +397,7 @@ fn cli_old_goose_install_points_to_install_goose() {
         assert!(out.stdout.is_empty(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
         assert!(
-            err.contains("use 'fi-auth install goose' instead"),
+            err.contains("use 'fi-auth --install goose' instead"),
             "{args:?}: {err}"
         );
     }
@@ -374,7 +406,7 @@ fn cli_old_goose_install_points_to_install_goose() {
 #[test]
 fn cli_relative_bin_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin_cmd(&["install", "goose", "--bin", "relative/fi-auth"])
+    let out = bin_cmd(&["--install", "goose", "--bin", "relative/fi-auth"])
         .env("HOME", dir.path())
         .env("GOOSE_PATH_ROOT", dir.path().join("goose-root"))
         .output()
@@ -393,7 +425,7 @@ fn cli_preflight_failure_does_not_write() {
     let dir = tempfile::tempdir().unwrap();
     let goose_root = dir.path().join("goose-root");
     let dest = goose_root.join("config/custom_providers/custom_fields_gateway.json");
-    let out = bin_cmd(&["install", "goose"])
+    let out = bin_cmd(&["--install", "goose"])
         .env("HOME", dir.path())
         .env("GOOSE_PATH_ROOT", &goose_root)
         .env(
@@ -412,7 +444,7 @@ fn cli_preflight_failure_does_not_write() {
 
 #[test]
 fn cli_missing_home_fails_clearly() {
-    let out = bin_cmd(&["install", "goose"]).output().unwrap();
+    let out = bin_cmd(&["--install", "goose"]).output().unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("HOME"), "{err}");

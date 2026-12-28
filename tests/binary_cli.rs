@@ -1,4 +1,4 @@
-//! The built `fi-auth` binary and `fi-auth install goose`, run as
+//! The built `fi-auth` binary and `fi-auth --install goose`, run as
 //! child processes in throw-away directories.
 //!
 //! Hermetic: env is cleared; HOME / XDG dirs are temp dirs; the Secret
@@ -303,7 +303,7 @@ fn logout_never_touches_the_old_keychain_service() {
 
 // ------------------------------------------------------------- install goose
 
-/// Runs `fi-auth install goose` with a fake `cargo` on PATH so a leftover
+/// Runs `fi-auth --install goose` with a fake `cargo` on PATH so a leftover
 /// shell-out would be visible. Preflight is forced to fail with a private
 /// issuer literal, so the test opens no sockets.
 fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String, Output) {
@@ -321,7 +321,7 @@ fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String,
     let home = t.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let mut c = Command::new(bin());
-    c.args(["install", "goose"])
+    c.args(["--install", "goose"])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", fakebin.display()))
         .env("HOME", &home)
@@ -339,7 +339,7 @@ fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String,
     (t, log_text, out)
 }
 
-/// PASS: `fi-auth install goose` does not invoke cargo, and a failed
+/// PASS: `fi-auth --install goose` does not invoke cargo, and a failed
 /// preflight does not write the provider file. The binary name stays
 /// `fi-auth`.
 #[test]
