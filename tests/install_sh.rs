@@ -45,12 +45,28 @@ fn install_sh_is_posix_sh_with_strict_mode() {
         "fi-auth --login",
         "fi-auth --install grok",
         "fi-auth --install goose",
+        "Next steps:",
+        "print_next_steps",
+        "path_next_step",
+        "user_shell_path",
     ] {
         assert!(
             script.contains(needle),
             "install.sh must contain {needle:?}"
         );
     }
+    assert!(
+        script.contains("source %s"),
+        "install.sh must print a source command for the rc file"
+    );
+    assert!(
+        script.contains("path_next_step='source'"),
+        "install.sh must lead Next steps with source when the rc file has the PATH export"
+    );
+    assert!(
+        script.contains("path_next_step='export'"),
+        "install.sh must lead Next steps with the PATH export when the rc file was not updated"
+    );
 }
 
 #[cfg(unix)]
@@ -83,6 +99,12 @@ fn install_sh_shell_tests_pass() {
     assert!(
         stdout.contains("all install.sh tests passed"),
         "tests/install.sh did not report success\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains(
+            "Next steps leads with source or export PATH only when the install dir is missing from PATH"
+        ),
+        "tests/install.sh must cover the Next steps PATH cases\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 

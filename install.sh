@@ -25,6 +25,11 @@ DEFAULT_LATEST_URL='https://github.com/fieldsintelligence/fi-auth/releases/lates
 
 workdir=''
 install_tmp=''
+# Filled by ensure_path_configured when the install directory is not on PATH.
+# Empty when the directory is already on PATH, so Next steps stays unchanged.
+path_next_step=''
+path_next_rc=''
+path_next_export=''
 
 die() {
 	printf 'fi-auth install: %s\n' "$1" >&2
@@ -386,12 +391,16 @@ ensure_path_configured() {
 		if [ -n "${HOME:-}" ]; then
 			rc_file=$(shell_rc_file)
 		fi
+		path_next_step='export'
+		path_next_export=$export_line
 		print_manual_path_instructions "$dir" "$rc_file" "$export_line"
 		return 0
 	fi
 
 	if [ -z "${HOME:-}" ]; then
 		warn 'HOME is not set; cannot update a shell profile'
+		path_next_step='export'
+		path_next_export=$export_line
 		print_manual_path_instructions "$dir" '' "$export_line"
 		return 0
 	fi
@@ -401,6 +410,8 @@ ensure_path_configured() {
 	persist_path_in_rc "$rc_file" "$export_line" || persist_status=$?
 	case $persist_status in
 	0)
+		path_next_step='source'
+		path_next_rc=$rc_file
 		printf '\n%s is not on PATH.\n' "$dir"
 		printf 'Added %s to %s\n' "$dir" "$rc_file"
 		printf 'Reload your shell to use fi-auth in this session:\n\n'
@@ -408,6 +419,8 @@ ensure_path_configured() {
 		printf 'or open a new terminal.\n'
 		;;
 	2)
+		path_next_step='source'
+		path_next_rc=$rc_file
 		printf '\n%s is not on PATH.\n' "$dir"
 		printf '%s already contains the PATH export for %s\n' "$rc_file" "$dir"
 		printf 'Activate it in this shell:\n\n'
@@ -417,9 +430,66 @@ ensure_path_configured() {
 		;;
 	*)
 		warn "could not update $rc_file"
+		path_next_step='export'
+		path_next_export=$export_line
 		print_manual_path_instructions "$dir" "$rc_file" "$export_line"
 		;;
 	esac
+}
+
+# Print a path the user can paste into a shell. Paths under $HOME are
+# shown as ~/..., and any other path is quoted when it is not already
+# safe as a single unquoted word.
+user_shell_path() {
+	path=$1
+	display=$path
+	if [ -n "${HOME:-}" ]; then
+		case $path in
+		"$HOME")
+			display='~'
+			;;
+		"$HOME"/*)
+			# The printed command is for the user to paste, so keep a
+			# literal tilde rather than expanding $HOME here.
+			# shellcheck disable=SC2088
+			display="~/${path#"$HOME"/}"
+			;;
+		esac
+	fi
+	case $display in
+	'' | *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./~+-]*)
+		quoted=''
+		rest=$display
+		while [ -n "$rest" ]; do
+			prefix=${rest%%\'*}
+			quoted=$quoted$prefix
+			if [ "$prefix" = "$rest" ]; then
+				break
+			fi
+			quoted=$quoted\'\\\'\'
+			rest=${rest#"$prefix"\'}
+		done
+		printf "'%s'\n" "$quoted"
+		;;
+	*)
+		printf '%s\n' "$display"
+		;;
+	esac
+}
+
+print_next_steps() {
+	printf '\nNext steps:\n'
+	case $path_next_step in
+	source)
+		printf '  source %s\n' "$(user_shell_path "$path_next_rc")"
+		;;
+	export)
+		printf '  %s\n' "$path_next_export"
+		;;
+	esac
+	printf '  fi-auth --login\n'
+	printf '  fi-auth --install grok\n'
+	printf '  fi-auth --install goose\n'
 }
 
 install_binary() {
@@ -486,10 +556,7 @@ main() {
 		ensure_path_configured "$install_dir"
 	fi
 
-	printf '\nNext steps:\n'
-	printf '  fi-auth --login\n'
-	printf '  fi-auth --install grok\n'
-	printf '  fi-auth --install goose\n'
+	print_next_steps
 }
 
 if [ "${FI_AUTH_INSTALL_LIB:-}" != 1 ]; then
