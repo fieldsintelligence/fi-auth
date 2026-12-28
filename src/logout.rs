@@ -22,6 +22,10 @@ pub const REVOKE_INCOMPLETE: &str = "fi-auth: warning: issuer revoke did not com
 pub const BROWSER_SIGNOUT_NOTE: &str =
     "fi-auth: this also signs the browser out of other FI web apps (Fields Chat)";
 
+/// Printed by `--logout --local-only` when this host has no token store.
+pub const NO_TOKEN_STORE_WARNING: &str =
+    "fi-auth: warning: no token store backend is available on this host; removed the local token cache";
+
 /// Store used when the keychain entry cannot be opened. Logout can still
 /// revoke an access token read from the cache and can still end the browser
 /// session. `get` and `delete` fail with `reason`.
@@ -86,6 +90,11 @@ pub fn logout_command(
     }
     match local {
         Ok(()) => {
+            let _ = writeln!(err, "fi-auth: logged out");
+            true
+        }
+        Err(e) if local_only && e == no_backend_message() => {
+            let _ = writeln!(err, "{NO_TOKEN_STORE_WARNING}");
             let _ = writeln!(err, "fi-auth: logged out");
             true
         }
@@ -241,6 +250,10 @@ fn ensure_host(
         return Ok(());
     }
     preflight::run(&[endpoint.as_str()], resolver, connector, err)
+}
+
+fn no_backend_message() -> String {
+    StoreError::NoBackend.to_string()
 }
 
 fn plain_reason(text: String) -> String {
