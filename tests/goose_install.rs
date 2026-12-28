@@ -75,6 +75,10 @@ fn mode_of(path: &Path) -> u32 {
 }
 
 fn install_ok(root: &Path, bin: Option<&Path>) -> PathBuf {
+    install_ok_with_output(root, bin).0
+}
+
+fn install_ok_with_output(root: &Path, bin: Option<&Path>) -> (PathBuf, String) {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let resolver = FixedResolver::new(PUBLIC);
@@ -93,7 +97,7 @@ fn install_ok(root: &Path, bin: Option<&Path>) -> PathBuf {
         &mut out,
     )
     .unwrap();
-    dest
+    (dest, String::from_utf8(out).unwrap())
 }
 
 #[test]
@@ -196,13 +200,34 @@ fn install_writes_provider_after_preflight() {
 }
 
 #[test]
+fn install_next_step_prints_fi_auth_login_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let (dest, out) = install_ok_with_output(dir.path(), None);
+    assert!(dest.is_file());
+    assert!(out.contains("Next:"), "{out}");
+    assert!(out.contains("  1. fi-auth --login"), "{out}");
+    assert!(
+        !out.contains(&format!("{BIN} --login")),
+        "Next: must print fi-auth --login, not the full binary path: {out}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+    assert_eq!(value["auth"]["command"], BIN);
+}
+
+#[test]
 fn bin_override_is_written_into_auth_command() {
     let dir = tempfile::tempdir().unwrap();
     let override_bin = Path::new("/custom/path/fi-auth");
-    let dest = install_ok(dir.path(), Some(override_bin));
+    let (dest, out) = install_ok_with_output(dir.path(), Some(override_bin));
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
     assert_eq!(value["auth"]["command"], override_bin.to_str().unwrap());
+    assert!(out.contains("  1. fi-auth --login"), "{out}");
+    assert!(
+        !out.contains(&format!("{} --login", override_bin.display())),
+        "Next: must print fi-auth --login, not the --bin path: {out}"
+    );
 }
 
 #[test]
