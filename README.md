@@ -517,8 +517,9 @@ Linux, macOS, and Windows:
 
 - **macOS:** Refresh tokens use the macOS Keychain.
 - **Linux:** Refresh tokens use Secret Service (`org.freedesktop.secrets`)
-  when that D-Bus service is available. On headless Linux and Raspberry Pi,
-  where Secret Service is often missing, `fi-auth` falls back to the Linux
+  when that D-Bus service is available and has a default collection. On
+  headless Linux and Raspberry Pi, where Secret Service is often missing
+  or has no default collection, `fi-auth` falls back to the Linux
   kernel keyring (`keyutils`). Those kernel entries live in RAM and are
   cleared on reboot, so run `fi-auth --login` again after a restart. The
   Linux build vendors libdbus, so `libdbus-1-dev` is not required, and the
