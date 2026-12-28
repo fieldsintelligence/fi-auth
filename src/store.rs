@@ -268,13 +268,66 @@ struct SecretServiceBackend;
 #[cfg(target_os = "linux")]
 struct KernelKeyringBackend;
 
-#[cfg(target_os = "linux")]
+/// Classify a Secret Service or kernel-keyring error.
+///
+/// `keyring` 3.6.3 maps Secret Service `NoResult`, `Locked`, and `Prompt`
+/// onto `NoStorageAccess`. `NoResult` means there is no default collection,
+/// so Secret Service is absent and the kernel keyring may be used. A locked
+/// collection, a dismissed prompt, and any other `NoStorageAccess` stay
+/// fail-closed.
+#[cfg(any(
+    target_os = "linux",
+    all(test, any(target_os = "macos", target_os = "windows"))
+))]
 fn classify_keyring_error(err: &keyring::Error) -> BackendPresence {
     match err {
         keyring::Error::NoEntry => BackendPresence::Usable,
-        keyring::Error::NoStorageAccess(_) => BackendPresence::Locked,
+        keyring::Error::NoStorageAccess(inner) => {
+            if secret_service_backend_absent(inner.as_ref()) {
+                BackendPresence::Absent
+            } else {
+                BackendPresence::Locked
+            }
+        }
         _ => BackendPresence::Absent,
     }
+}
+
+/// True when Secret Service cannot store secrets because it has no default
+/// collection, or because `org.freedesktop.secrets` is not provided.
+#[cfg(any(
+    target_os = "linux",
+    all(test, any(target_os = "macos", target_os = "windows"))
+))]
+fn secret_service_backend_absent(err: &dyn std::error::Error) -> bool {
+    let mut current = Some(err);
+    while let Some(e) = current {
+        if secret_service_absent_message(&e.to_string()) {
+            return true;
+        }
+        current = std::error::Error::source(e);
+    }
+    false
+}
+
+#[cfg(any(
+    target_os = "linux",
+    all(test, any(target_os = "macos", target_os = "windows"))
+))]
+fn secret_service_absent_message(message: &str) -> bool {
+    let msg = message.to_ascii_lowercase();
+    // dbus-secret-service::Error::NoResult Display.
+    if msg.contains("secret service: no result found") {
+        return true;
+    }
+    // D-Bus name org.freedesktop.secrets is missing or not activatable.
+    let names_secrets = msg.contains("org.freedesktop.secrets");
+    let not_provided = msg.contains("serviceunknown")
+        || msg.contains("was not provided")
+        || msg.contains("not provided by any")
+        || msg.contains("service not provided")
+        || msg.contains("name is not activatable");
+    names_secrets && not_provided
 }
 
 #[cfg(target_os = "linux")]
@@ -1058,5 +1111,203 @@ mod linux_backend_tests {
         assert_eq!(kernel.peek(), None);
         assert_eq!(ss.deletes.load(Ordering::SeqCst), 0);
         assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
+    }
+
+    /// Platform error whose Display matches a Secret Service or D-Bus message.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[derive(Debug)]
+    struct KeyringMessage(&'static str);
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    impl fmt::Display for KeyringMessage {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    impl std::error::Error for KeyringMessage {}
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn no_storage_access(message: &'static str) -> keyring::Error {
+        keyring::Error::NoStorageAccess(Box::new(KeyringMessage(message)))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn backend_from_keyring_error(err: &keyring::Error, probe_ok: bool) -> FakeBackend {
+        let presence = classify_keyring_error(err);
+        FakeBackend::new(
+            presence,
+            None,
+            probe_ok && presence == BackendPresence::Usable,
+        )
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    struct PairStore<'a> {
+        secret_service: &'a FakeBackend,
+        kernel: &'a FakeBackend,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    impl SecretStore for PairStore<'_> {
+        fn get(&self) -> Result<Option<String>, StoreError> {
+            linux_get(self.secret_service, self.kernel, ACCOUNT)
+        }
+        fn set(&self, secret: &str) -> Result<(), StoreError> {
+            linux_set(self.secret_service, self.kernel, ACCOUNT, secret)
+        }
+        fn delete(&self) -> Result<(), StoreError> {
+            linux_delete(self.secret_service, self.kernel, ACCOUNT)
+        }
+        fn can_persist_refresh(&self) -> bool {
+            linux_can_persist(self.secret_service, self.kernel)
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    struct SilentOpener;
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    impl crate::login::BrowserOpener for SilentOpener {
+        fn open(&self, _url: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    struct UnusedResolver;
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    impl crate::preflight::Resolver for UnusedResolver {
+        fn resolve(&self, _host: &str) -> Result<Vec<std::net::IpAddr>, String> {
+            Err("resolver unused in local-only logout".into())
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    struct UnusedConnector;
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    impl crate::preflight::Connector for UnusedConnector {
+        fn connect(&self, _addr: std::net::SocketAddr, _timeout: std::time::Duration) -> bool {
+            false
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn local_only_logout(store: &dyn SecretStore) -> (bool, String) {
+        let config = crate::config::OidcConfig {
+            issuer: "https://idp.example/application/o/fi-auth/".into(),
+            client_id: "fi-auth".into(),
+            scope: "openid".into(),
+            password_change_url: None,
+            mfa_register_url: None,
+        };
+        let mut err = Vec::new();
+        let ok = crate::logout::logout_command(
+            &config,
+            None,
+            store,
+            true,
+            &SilentOpener,
+            &UnusedResolver,
+            &UnusedConnector,
+            &mut err,
+        );
+        (ok, String::from_utf8(err).unwrap())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn no_result_classifies_as_absent_and_falls_back_to_kernel() {
+        let err = no_storage_access("Secret Service: no result found");
+        assert_eq!(classify_keyring_error(&err), BackendPresence::Absent);
+
+        let ss = backend_from_keyring_error(&err, false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, None, true);
+        assert!(linux_can_persist(&ss, &kernel));
+        linux_set(&ss, &kernel, ACCOUNT, "kernel-token").unwrap();
+        assert_eq!(ss.peek(), None);
+        assert_eq!(kernel.peek().as_deref(), Some("kernel-token"));
+        assert_eq!(
+            linux_get(&ss, &kernel, ACCOUNT).unwrap().as_deref(),
+            Some("kernel-token")
+        );
+        linux_delete(&ss, &kernel, ACCOUNT).unwrap();
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(ss.sets.load(Ordering::SeqCst), 0);
+        assert_eq!(kernel.sets.load(Ordering::SeqCst), 1);
+        assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
+
+        let ss = backend_from_keyring_error(&err, false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, Some("kernel-token"), true);
+        let store = PairStore {
+            secret_service: &ss,
+            kernel: &kernel,
+        };
+        let (ok, stderr) = local_only_logout(&store);
+        assert!(ok, "{stderr}");
+        assert!(stderr.contains("fi-auth: logged out"), "{stderr}");
+        assert!(!stderr.contains("logout incomplete"), "{stderr}");
+        assert_eq!(kernel.peek(), None);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn secrets_service_unknown_under_no_storage_access_is_absent() {
+        let err = no_storage_access(
+            "DBus error: org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.secrets was not provided by any .service files",
+        );
+        assert_eq!(classify_keyring_error(&err), BackendPresence::Absent);
+        let ss = backend_from_keyring_error(&err, false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, None, true);
+        assert!(linux_can_persist(&ss, &kernel));
+        linux_set(&ss, &kernel, ACCOUNT, "kernel-token").unwrap();
+        assert_eq!(kernel.peek().as_deref(), Some("kernel-token"));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    fn assert_locked_no_storage_stays_fail_closed(message: &'static str) {
+        let err = no_storage_access(message);
+        assert_eq!(classify_keyring_error(&err), BackendPresence::Locked);
+
+        let ss = backend_from_keyring_error(&err, false);
+        let kernel = FakeBackend::new(BackendPresence::Usable, None, true);
+        assert!(!linux_can_persist(&ss, &kernel));
+        assert!(linux_set(&ss, &kernel, ACCOUNT, "new-token").is_err());
+        assert_eq!(kernel.peek(), None);
+        assert_eq!(kernel.sets.load(Ordering::SeqCst), 0);
+        assert!(linux_get(&ss, &kernel, ACCOUNT).is_err());
+        assert!(linux_delete(&ss, &kernel, ACCOUNT).is_err());
+        assert_eq!(kernel.deletes.load(Ordering::SeqCst), 1);
+
+        let store = PairStore {
+            secret_service: &ss,
+            kernel: &kernel,
+        };
+        let (ok, stderr) = local_only_logout(&store);
+        assert!(!ok, "{stderr}");
+        assert!(stderr.contains("logout incomplete"), "{stderr}");
+        assert!(stderr.contains("keychain"), "{stderr}");
+        assert!(!stderr.contains("logged out"), "{stderr}");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn locked_no_storage_access_stays_fail_closed() {
+        assert_locked_no_storage_stays_fail_closed("Secret Service: object locked");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn prompt_no_storage_access_stays_fail_closed() {
+        assert_locked_no_storage_stays_fail_closed("Secret Service: unlock prompt was dismissed");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn unknown_no_storage_access_stays_fail_closed() {
+        assert_locked_no_storage_stays_fail_closed("platform refused access");
     }
 }
