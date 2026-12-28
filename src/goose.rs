@@ -196,7 +196,7 @@ pub fn install_from_template(
     let _ = writeln!(out, "Installed {}", dest.display());
     let _ = writeln!(out);
     let _ = writeln!(out, "Next:");
-    let _ = writeln!(out, "  1. {} --login", bin.display());
+    let _ = writeln!(out, "  1. fi-auth --login");
     let _ = writeln!(out, "     (defaults to the fi-auth client)");
     let _ = writeln!(
         out,

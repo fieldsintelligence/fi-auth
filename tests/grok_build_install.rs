@@ -198,7 +198,12 @@ fn fresh_install_creates_config_mode_0600_with_default() {
     let sec_at = body.find("[model.fields-sec]").expect("fields-sec table");
     assert!(core_at < aux_at, "{body}");
     assert!(aux_at < sec_at, "{body}");
-    assert!(out.contains("--login"), "{out}");
+    assert!(out.contains("Next:"), "{out}");
+    assert!(out.contains("  1. fi-auth --login"), "{out}");
+    assert!(
+        !out.contains(&format!("{BIN} --login")),
+        "Next: must print fi-auth --login, not the full binary path: {out}"
+    );
     assert!(out.contains("grok"), "{out}");
 }
 
@@ -208,9 +213,14 @@ fn bin_override_is_written_into_auth_provider_command() {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let override_bin = Path::new("/custom/path/fi-auth");
-    let (dest, _) = install_ok(&home, Some(override_bin), false);
+    let (dest, out) = install_ok(&home, Some(override_bin), false);
     let doc = parse_written(&dest);
     assert_fields_tables(&doc, override_bin.to_str().unwrap());
+    assert!(out.contains("  1. fi-auth --login"), "{out}");
+    assert!(
+        !out.contains(&format!("{} --login", override_bin.display())),
+        "Next: must print fi-auth --login, not the --bin path: {out}"
+    );
 }
 
 #[test]
