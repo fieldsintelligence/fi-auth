@@ -2,14 +2,12 @@
 #![cfg(unix)]
 mod common;
 
-use common::{browse, discovery_doc, BrowserRun, MockServer, Recorded};
-use fi_token::callback::{CallbackError, Limits};
-use fi_token::config::OidcConfig;
-use fi_token::login::{
-    login_command, login_command_with, run_login, run_login_with, BrowserOpener,
-};
-use fi_token::pkce::challenge_s256;
-use fi_token::store::MemoryStore;
+use common::{browse, browse_fresh, discovery_doc, BrowserRun, MockServer, Recorded};
+use fi_auth::callback::{CallbackError, Limits};
+use fi_auth::config::OidcConfig;
+use fi_auth::login::{login_command, login_command_with, run_login, run_login_with, BrowserOpener};
+use fi_auth::pkce::challenge_s256;
+use fi_auth::store::MemoryStore;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -42,7 +40,7 @@ const WITHOUT_RT: &str =
     r#"{"access_token":"synthetic-at","token_type":"Bearer","expires_in":3600}"#;
 
 struct Run {
-    outcome: fi_token::login::LoginOutcome,
+    outcome: fi_auth::login::LoginOutcome,
     authorize: url::Url,
     requests: Vec<Recorded>,
     redirect: String,
@@ -137,7 +135,7 @@ fn form_get(r: &Recorded, k: &str) -> Option<String> {
 #[test]
 fn login_saves_access_token_and_id_token_to_file_and_refresh_token_only_to_keychain() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join("fi-token").join("token.json");
+    let cache = dir.path().join("fi-auth").join("token.json");
     let store = MemoryStore::default();
     let run = login(idp(WITH_RT), &cache, &store);
     assert!(run.outcome.refresh_saved);
@@ -180,7 +178,7 @@ fn login_challenge_is_s256_of_the_verifier_sent() {
     assert_eq!(get("code_challenge_method").as_deref(), Some("S256"));
     assert_eq!(get("scope").as_deref(), Some("openid offline_access"));
     let verifier = form_get(&run.requests[1], "code_verifier").unwrap();
-    assert!(fi_token::pkce::is_valid_verifier(&verifier));
+    assert!(fi_auth::pkce::is_valid_verifier(&verifier));
     assert_eq!(get("code_challenge"), Some(challenge_s256(&verifier)));
 }
 
@@ -190,7 +188,7 @@ fn login_challenge_is_s256_of_the_verifier_sent() {
 /// `FIELDS_OIDC_SCOPE` cannot leak into this test or out of it.
 #[test]
 fn default_login_authorize_request_sends_tenant_id() {
-    let loaded = fi_token::config::load(|_| None, None).unwrap();
+    let loaded = fi_auth::config::load(|_| None, None).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
     let run = login_with_scope(
@@ -269,7 +267,7 @@ fn login_with_keychain_down_does_not_keep_an_issued_refresh_token() {
     );
     assert_eq!(
         result.unwrap_err(),
-        "fi-token: a refresh token may still be live at the issuer; it was not stored"
+        "fi-auth: a refresh token may still be live at the issuer; it was not stored"
     );
     assert!(
         !cache.exists(),
@@ -542,22 +540,97 @@ fn prompt_values(url: &url::Url) -> Vec<String> {
         .collect()
 }
 
-/// `login --fresh` is `prompt=login` on the authorize redirect. A login
-/// without the flag does not send `prompt`.
-#[test]
-fn login_fresh_sends_prompt_login() {
-    let dir = tempfile::tempdir().unwrap();
-    let fresh = login_with_scope(
-        idp(WITH_RT),
-        &dir.path().join("fresh.json"),
-        &MemoryStore::default(),
-        "openid offline_access",
+fn token_posts(requests: &[Recorded]) -> Vec<&Recorded> {
+    requests
+        .iter()
+        .filter(|r| r.method == "POST" && r.target == "/application/o/token/")
+        .collect()
+}
+
+fn run_fresh_login(
+    cache: &Path,
+    store: &MemoryStore,
+    probe_query: impl FnOnce(&str) -> String + Send + 'static,
+    final_code: &'static str,
+) -> (
+    fi_auth::login::LoginOutcome,
+    BrowserRun,
+    Vec<Recorded>,
+    String,
+) {
+    let server = idp(WITH_RT);
+    let cfg = OidcConfig {
+        issuer: format!("{}/application/o/fields/", server.base),
+        client_id: "synthetic-client".into(),
+        scope: "openid offline_access".into(),
+        password_change_url: None,
+        mfa_register_url: None,
+    };
+    let listener = callback_listener();
+    let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
+    let mut browser = None;
+    let outcome = run_login_with(
+        &cfg,
+        cache,
+        store,
+        listener,
+        &redirect,
+        login_limits(Duration::from_secs(20)),
+        |start| {
+            browser = Some(browse_fresh(start.clone(), probe_query, move |state| {
+                format!("code={final_code}&state={state}")
+            }));
+        },
+        &common::PublicResolver,
+        &common::NoConnector,
+        &mut Vec::new(),
         true,
+    )
+    .unwrap();
+    let seen = browser.unwrap().join().unwrap();
+    (outcome, seen, server.join(), redirect)
+}
+
+/// `login --fresh` probes with `prompt=none`. A login without the flag
+/// does not send `prompt`.
+#[test]
+fn login_fresh_probe_login_required_redirects_without_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("fresh-logged-out.json");
+    let store = MemoryStore::default();
+    let (outcome, seen, requests, _) = run_fresh_login(
+        &cache,
+        &store,
+        |state| format!("error=login_required&state={state}"),
+        "final-code-logged-out",
     );
-    assert_eq!(prompt_values(&fresh.authorize), vec!["login".to_string()]);
-    assert!(!fresh.authorize.as_str().contains("synthetic-at"));
-    assert!(!fresh.authorize.as_str().contains("synthetic-rt"));
-    assert!(!fresh.authorize.as_str().contains("synthetic.id"));
+    assert!(outcome.refresh_saved);
+    let probe = seen.probe_authorize.expect("probe authorize URL");
+    assert_eq!(prompt_values(&probe), vec!["none".to_string()]);
+    assert!(
+        seen.probe_callback_response
+            .as_deref()
+            .unwrap()
+            .starts_with("HTTP/1.1 302"),
+        "{:?}",
+        seen.probe_callback_response
+    );
+    assert!(
+        prompt_values(&seen.authorize).is_empty(),
+        "final hop must omit prompt: {}",
+        seen.authorize
+    );
+    assert!(!seen.authorize.as_str().contains("prompt=login"));
+    assert!(!seen.authorize.as_str().contains("prompt=none"));
+    let posts = token_posts(&requests);
+    assert_eq!(posts.len(), 1, "token endpoint calls: {}", posts.len());
+    assert_eq!(
+        form_get(posts[0], "code").as_deref(),
+        Some("final-code-logged-out")
+    );
+    let raw = std::fs::read_to_string(&cache).unwrap();
+    assert!(raw.contains("synthetic-at"));
+    assert_eq!(store.peek().as_deref(), Some(RT));
 
     let plain = login(
         idp(WITH_RT),
@@ -569,8 +642,104 @@ fn login_fresh_sends_prompt_login() {
         "prompt without --fresh: {}",
         plain.authorize
     );
+}
 
-    // The command wrapper `main` calls must pass the flag through.
+#[test]
+fn login_fresh_probe_code_is_discarded_and_final_hop_uses_prompt_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("fresh-live-session.json");
+    let store = MemoryStore::default();
+    let (outcome, seen, requests, _) = run_fresh_login(
+        &cache,
+        &store,
+        |state| format!("code=probe-code-must-not-exchange&state={state}"),
+        "final-code-live-session",
+    );
+    assert!(outcome.refresh_saved);
+    let probe = seen.probe_authorize.expect("probe authorize URL");
+    assert_eq!(prompt_values(&probe), vec!["none".to_string()]);
+    assert_eq!(prompt_values(&seen.authorize), vec!["login".to_string()]);
+    let posts = token_posts(&requests);
+    assert_eq!(posts.len(), 1, "token endpoint calls: {}", posts.len());
+    assert_eq!(
+        form_get(posts[0], "code").as_deref(),
+        Some("final-code-live-session")
+    );
+    assert_ne!(
+        form_get(posts[0], "code").as_deref(),
+        Some("probe-code-must-not-exchange")
+    );
+    for req in &requests {
+        assert!(
+            !req.body.contains("probe-code-must-not-exchange"),
+            "probe code was sent to the token endpoint: {}",
+            req.body
+        );
+    }
+    let raw = std::fs::read_to_string(&cache).unwrap();
+    assert!(raw.contains("synthetic-at"));
+    assert_eq!(store.peek().as_deref(), Some(RT));
+}
+
+#[test]
+fn login_fresh_mismatched_probe_state_fails_closed() {
+    let server = MockServer::start(1, |_, _, base| {
+        (
+            200,
+            "application/json",
+            discovery_doc(&format!("{base}/o/f/"), base, Some(&["S256"])),
+        )
+    });
+    let cfg = OidcConfig {
+        issuer: format!("{}/o/f/", server.base),
+        client_id: "synthetic-client".into(),
+        scope: "openid".into(),
+        password_change_url: None,
+        mfa_register_url: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("token.json");
+    let store = MemoryStore::default();
+    let listener = callback_listener();
+    let redirect = format!("http://{}/callback", listener.local_addr().unwrap());
+    let mut browser = None;
+    let result = run_login_with(
+        &cfg,
+        &cache,
+        &store,
+        listener,
+        &redirect,
+        common::fast_login_limits(),
+        |start| {
+            browser = Some(browse(start.clone(), |_| {
+                "error=login_required&state=forged".into()
+            }));
+        },
+        &common::PublicResolver,
+        &common::NoConnector,
+        &mut Vec::new(),
+        true,
+    );
+    let seen = browser.unwrap().join().unwrap();
+    assert!(
+        seen.callback_response.starts_with("HTTP/1.1 400")
+            || seen
+                .probe_callback_response
+                .as_deref()
+                .is_some_and(|r| r.starts_with("HTTP/1.1 400")),
+        "probe CSRF was not rejected: {}",
+        seen.callback_response
+    );
+    assert_eq!(result.unwrap_err(), CallbackError::Timeout.to_string());
+    assert!(!cache.exists());
+    assert_eq!(store.peek(), None);
+    server.join();
+}
+
+/// The command wrapper `main` calls must pass the `--fresh` flag through.
+#[test]
+fn login_fresh_command_wrapper_uses_the_probe() {
+    let dir = tempfile::tempdir().unwrap();
     let server = idp(WITH_RT);
     let cfg = OidcConfig {
         issuer: format!("{}/application/o/fields/", server.base),
@@ -598,9 +767,6 @@ fn login_fresh_sends_prompt_login() {
     );
     let stderr = String::from_utf8(err).unwrap();
     assert!(ok, "{stderr}");
-    assert!(!stderr.contains("synthetic-at"), "{stderr}");
-    assert!(!stderr.contains("synthetic-rt"), "{stderr}");
-    assert!(!stderr.contains("synthetic.id"), "{stderr}");
     let seen = opener
         .browser
         .lock()
@@ -609,6 +775,8 @@ fn login_fresh_sends_prompt_login() {
         .unwrap()
         .join()
         .unwrap();
+    let probe = seen.probe_authorize.expect("probe authorize URL");
+    assert_eq!(prompt_values(&probe), vec!["none".to_string()]);
     assert_eq!(prompt_values(&seen.authorize), vec!["login".to_string()]);
     server.join();
 }

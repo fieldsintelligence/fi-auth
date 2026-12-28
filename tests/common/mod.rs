@@ -1,7 +1,7 @@
 //! A tiny one-thread HTTP mock for tests. Synthetic values only.
 #![allow(dead_code)]
 
-use fi_token::preflight::{Connector, Resolver};
+use fi_auth::preflight::{Connector, Resolver};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::ToSocketAddrs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -231,6 +231,10 @@ pub struct BrowserRun {
     pub authorize: url::Url,
     pub start_response: String,
     pub callback_response: String,
+    /// Probe-hop authorize URL for `login --fresh`. Absent for plain login.
+    pub probe_authorize: Option<url::Url>,
+    /// Probe-hop callback response for `login --fresh`.
+    pub probe_callback_response: Option<String>,
 }
 
 fn raw_exchange(addr: SocketAddr, request: &str) -> String {
@@ -262,8 +266,8 @@ const FAST_LOGIN_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Short login wait. Forged-state tests fail closed on this, not on the
 /// production 300s wait.
-pub fn fast_login_limits() -> fi_token::callback::Limits {
-    use fi_token::callback::Limits;
+pub fn fast_login_limits() -> fi_auth::callback::Limits {
+    use fi_auth::callback::Limits;
     Limits {
         header_bytes: Limits::HEADER_BYTES,
         drain_time: Limits::DRAIN_TIME,
@@ -273,14 +277,99 @@ pub fn fast_login_limits() -> fi_token::callback::Limits {
     }
 }
 
+fn location_of(response: &str) -> String {
+    response
+        .lines()
+        .find_map(|l| l.strip_prefix("Location: "))
+        .unwrap_or_else(|| panic!("response has no Location header:\n{response}"))
+        .trim()
+        .to_string()
+}
+
+fn state_of(authorize: &url::Url) -> String {
+    authorize
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap_or_else(|| panic!("{authorize} has no state"))
+        .1
+        .into_owned()
+}
+
 /// Acts as the browser: GETs the `/start?csrf=` URL `login` printed, submits
 /// the form that page serves, follows the redirect only far enough to read
 /// the authorize URL (the mock IdP "signs in" instantly), then hits
 /// `/callback` with `make_query(state)`.
 ///
+/// `login --fresh` answers the probe callback with a second 302. This helper
+/// follows that hop and calls `make_query` again with the final state.
+///
 /// The raw client dials the callback listener on `127.0.0.1`.
-pub fn browse<F>(start: url::Url, make_query: F) -> JoinHandle<BrowserRun>
+pub fn browse<F>(start: url::Url, mut make_query: F) -> JoinHandle<BrowserRun>
 where
+    F: FnMut(&str) -> String + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let addr = dial(&start);
+        let target = match start.query() {
+            Some(query) => format!("{}?{query}", start.path()),
+            None => start.path().to_string(),
+        };
+        let page = raw_get(addr, &target);
+        assert!(
+            page.starts_with("HTTP/1.1 200"),
+            "GET {target} did not serve the sign-in form:\n{page}"
+        );
+        let csrf = start
+            .query_pairs()
+            .find(|(key, _)| key == "csrf")
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default();
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrf", &csrf)
+            .finish();
+        let origin = format!("http://127.0.0.1:{}", addr.port());
+        let start_response = raw_exchange(
+            addr,
+            &format!(
+                "POST /start HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(
+            start_response.starts_with("HTTP/1.1 302"),
+            "{start_response}"
+        );
+        let first_authorize: url::Url = location_of(&start_response).parse().unwrap();
+        let first_state = state_of(&first_authorize);
+        let first_callback = raw_get(addr, &format!("/callback?{}", make_query(&first_state)));
+        if first_callback.starts_with("HTTP/1.1 302") {
+            let authorize: url::Url = location_of(&first_callback).parse().unwrap();
+            let state = state_of(&authorize);
+            let callback_response = raw_get(addr, &format!("/callback?{}", make_query(&state)));
+            BrowserRun {
+                authorize,
+                start_response,
+                callback_response,
+                probe_authorize: Some(first_authorize),
+                probe_callback_response: Some(first_callback),
+            }
+        } else {
+            BrowserRun {
+                authorize: first_authorize,
+                start_response,
+                callback_response: first_callback,
+                probe_authorize: None,
+                probe_callback_response: None,
+            }
+        }
+    })
+}
+
+/// Two-hop `login --fresh` browser. `probe_query` is the first callback.
+/// When that response is 302, `final_query` is the second callback.
+pub fn browse_fresh<P, F>(start: url::Url, probe_query: P, final_query: F) -> JoinHandle<BrowserRun>
+where
+    P: FnOnce(&str) -> String + Send + 'static,
     F: FnOnce(&str) -> String + Send + 'static,
 {
     std::thread::spawn(move || {
@@ -314,24 +403,22 @@ where
             start_response.starts_with("HTTP/1.1 302"),
             "{start_response}"
         );
-        let location = start_response
-            .lines()
-            .find_map(|l| l.strip_prefix("Location: "))
-            .unwrap()
-            .trim()
-            .to_string();
-        let authorize: url::Url = location.parse().unwrap();
-        let state = authorize
-            .query_pairs()
-            .find(|(k, _)| k == "state")
-            .unwrap()
-            .1
-            .into_owned();
-        let callback_response = raw_get(addr, &format!("/callback?{}", make_query(&state)));
+        let probe_authorize: url::Url = location_of(&start_response).parse().unwrap();
+        let probe_state = state_of(&probe_authorize);
+        let probe_callback = raw_get(addr, &format!("/callback?{}", probe_query(&probe_state)));
+        assert!(
+            probe_callback.starts_with("HTTP/1.1 302"),
+            "probe callback was not a 302:\n{probe_callback}"
+        );
+        let authorize: url::Url = location_of(&probe_callback).parse().unwrap();
+        let state = state_of(&authorize);
+        let callback_response = raw_get(addr, &format!("/callback?{}", final_query(&state)));
         BrowserRun {
             authorize,
             start_response,
             callback_response,
+            probe_authorize: Some(probe_authorize),
+            probe_callback_response: Some(probe_callback),
         }
     })
 }

@@ -5,4 +5,4 @@
 /// Logout revokes a refresh token it still holds. This line is the one that
 /// was dropped, so a later logout cannot send it to the issuer.
 pub const REFRESH_TOKEN_MAY_BE_LIVE: &str =
-    "fi-token: a refresh token may still be live at the issuer; it was not stored";
+    "fi-auth: a refresh token may still be live at the issuer; it was not stored";

@@ -255,8 +255,8 @@ fn test_job_uses_real_secret_service_and_new_needle() {
         "PASS needs a refusal when the login collection is locked"
     );
     assert!(
-        wf.contains("fi-token: real keyring round-trip stored, read, and deleted"),
-        "PASS needs the needle `fi-token: real keyring round-trip stored, read, and deleted`"
+        wf.contains("fi-auth: real keyring round-trip stored, read, and deleted"),
+        "PASS needs the needle `fi-auth: real keyring round-trip stored, read, and deleted`"
     );
 }
 

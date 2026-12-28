@@ -1,4 +1,4 @@
-//! fi-token never prints or logs the authorization
+//! fi-auth never prints or logs the authorization
 //! code, the callback URL with its query, the PKCE verifier, the state, or
 //! any token (except an access token on `print` stdout). When the browser
 //! opens, `login` does not print the loopback link; the callback page
@@ -8,10 +8,10 @@
 mod common;
 
 use common::{browse, discovery_doc, BrowserRun, MockServer, Recorded};
-use fi_token::callback::{CallbackParams, Limits};
-use fi_token::config::OidcConfig;
-use fi_token::login::{login_command, BrowserOpener};
-use fi_token::store::MemoryStore;
+use fi_auth::callback::{CallbackParams, Limits};
+use fi_auth::config::OidcConfig;
+use fi_auth::login::{login_command, BrowserOpener};
+use fi_auth::store::MemoryStore;
 use std::net::TcpListener;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
@@ -65,11 +65,11 @@ fn run_for(
 ) -> Outcome {
     let server = MockServer::start(requests, move |method, target, base| {
         match (method, target) {
-            ("GET", "/application/o/fi-token/.well-known/openid-configuration") => (
+            ("GET", "/application/o/fi-auth/.well-known/openid-configuration") => (
                 200,
                 "application/json",
                 discovery_doc(
-                    &format!("{base}/application/o/fi-token/"),
+                    &format!("{base}/application/o/fi-auth/"),
                     base,
                     Some(if s256 { &["S256"] } else { &["plain"] }),
                 ),
@@ -81,7 +81,7 @@ fn run_for(
         }
     });
     let cfg = OidcConfig {
-        issuer: format!("{}/application/o/fi-token/", server.base),
+        issuer: format!("{}/application/o/fi-auth/", server.base),
         client_id: "synthetic-client".into(),
         scope: "openid offline_access".into(),
         password_change_url: None,
@@ -252,7 +252,7 @@ fn forged_state_leaks_nothing() {
     assert!(!o.ok);
     assert!(
         o.stderr
-            .contains(&fi_token::callback::CallbackError::Timeout.to_string()),
+            .contains(&fi_auth::callback::CallbackError::Timeout.to_string()),
         "{}",
         o.stderr
     );

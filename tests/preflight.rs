@@ -4,13 +4,13 @@
 #![cfg(unix)]
 mod common;
 
-use fi_token::callback::Limits;
-use fi_token::config::OidcConfig;
-use fi_token::login::{login_command, run_login, BrowserOpener};
-use fi_token::preflight::{
+use fi_auth::callback::Limits;
+use fi_auth::config::OidcConfig;
+use fi_auth::login::{login_command, run_login, BrowserOpener};
+use fi_auth::preflight::{
     classify, run, verdict, AddressClass, Connector, Resolver, SystemResolver, Verdict,
 };
-use fi_token::store::MemoryStore;
+use fi_auth::store::MemoryStore;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -24,7 +24,7 @@ fn ip(s: &str) -> IpAddr {
 
 fn fail_line(host: &str, addr: &str) -> String {
     format!(
-        "fi-token: {host} resolves to {addr}, which is a private or mesh address. \
+        "fi-auth: {host} resolves to {addr}, which is a private or mesh address. \
          Fields sign-in and inference use the public internet. \
          Check /etc/hosts and any VPN or Tailscale DNS settings."
     )
@@ -32,7 +32,7 @@ fn fail_line(host: &str, addr: &str) -> String {
 
 fn warn_line(host: &str, addr: &str) -> String {
     format!(
-        "fi-token: warning: {host} resolves to {addr} \
+        "fi-auth: warning: {host} resolves to {addr} \
          (Fields mesh split DNS or an /etc/hosts entry). \
          Customers always use the public address; this path works only on the Fields mesh."
     )
@@ -573,7 +573,7 @@ fn mesh_beside_ula_fails_without_connecting() {
 
 #[test]
 fn mesh_probe_uses_the_url_port_and_stops_at_the_first_success() {
-    let url = "https://ai.fieldsintelligence.com:9443/application/o/fi-token/";
+    let url = "https://ai.fieldsintelligence.com:9443/application/o/fi-auth/";
     let resolver = FakeResolver {
         addrs: vec![ip("100.64.0.1"), ip("100.64.0.2")],
         calls: Mutex::new(Vec::new()),
@@ -620,7 +620,7 @@ fn resolver_failure_fails_before_any_connect() {
     assert_eq!(
         result,
         Err(format!(
-            "fi-token: cannot resolve {HOST}: synthetic dns failure"
+            "fi-auth: cannot resolve {HOST}: synthetic dns failure"
         ))
     );
     assert!(connector.calls.lock().unwrap().is_empty());
@@ -655,7 +655,7 @@ fn login_stops_before_discovery_and_the_browser_when_the_issuer_is_private() {
         calls: Mutex::new(Vec::new()),
     };
     let cfg = OidcConfig {
-        issuer: format!("https://{HOST}/application/o/fi-token/"),
+        issuer: format!("https://{HOST}/application/o/fi-auth/"),
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
@@ -702,7 +702,7 @@ fn login_command_prints_one_preflight_line() {
         calls: Mutex::new(Vec::new()),
     };
     let cfg = OidcConfig {
-        issuer: format!("https://{HOST}/application/o/fi-token/"),
+        issuer: format!("https://{HOST}/application/o/fi-auth/"),
         client_id: "synthetic-client".into(),
         scope: "openid".into(),
         password_change_url: None,
@@ -822,67 +822,22 @@ impl Resolver for HostResolver {
 }
 
 #[test]
-fn bin_preflight_rejects_a_loopback_literal() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .args(["preflight", "http://127.0.0.1:9/application/o/test/"])
-        .env_clear()
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(err, format!("{}\n", fail_line("127.0.0.1", "127.0.0.1")));
-}
-
-#[test]
-fn bin_preflight_rejects_rfc1918_without_a_token() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .args(["preflight", "https://192.168.1.1/v1"])
-        .env_clear()
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(
-        err,
-        format!("{}\n", fail_line("192.168.1.1", "192.168.1.1"))
-    );
-    assert!(!err.to_lowercase().contains("bearer"));
-}
-
-#[test]
-fn bin_preflight_accepts_a_public_literal() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .args(["preflight", "https://209.97.151.153/v1"])
-        .env_clear()
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(out.stdout.is_empty());
-    assert!(out.stderr.is_empty());
-}
-
-#[test]
-fn bin_preflight_without_urls_uses_the_configured_issuer() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .arg("preflight")
-        .env_clear()
-        .env(
-            "FIELDS_OIDC_ISSUER",
-            "http://127.0.0.1:9/application/o/test/",
-        )
-        .env("FIELDS_OIDC_CLIENT_ID", "synthetic-client")
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(err, format!("{}\n", fail_line("127.0.0.1", "127.0.0.1")));
+fn bin_preflight_subcommand_is_rejected() {
+    for args in [
+        vec!["preflight"],
+        vec!["preflight", "https://192.168.1.1/v1"],
+        vec!["preflight", "--cache"],
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+            .args(&args)
+            .env_clear()
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("usage: fi-auth"), "{args:?}: {err}");
+    }
 }
 
 /// Parses a bare address and rejects anything else, including a bracketed
@@ -918,14 +873,6 @@ fn run_url(url: &str, up: &[&str]) -> Outcome {
         connects,
         looked_up,
     }
-}
-
-fn preflight_bin(url: &str) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .args(["preflight", url])
-        .env_clear()
-        .output()
-        .unwrap()
 }
 
 /// An address written in the URL is classified. It is not a DNS name, and
@@ -991,42 +938,6 @@ fn ipv4_literal_urls_keep_private_and_mesh_behavior() {
     assert_eq!(down.result, Err(fail_line("100.64.0.1", "100.64.0.1")));
     assert_eq!(down.stderr, "");
     assert_probed(&down, "100.64.0.1", 443);
-}
-
-#[test]
-fn bin_preflight_accepts_a_public_ipv6_literal() {
-    let out = preflight_bin("https://[2606:4700::1111]/v1");
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(
-        !err.contains("cannot resolve"),
-        "public ipv6 literal must not fail dns: {err}"
-    );
-    assert!(out.status.success(), "{err}");
-    assert!(out.stdout.is_empty());
-    assert!(err.is_empty(), "a public literal prints nothing, got {err}");
-}
-
-#[test]
-fn bin_preflight_rejects_nonpublic_ipv6_literals() {
-    for (url, host) in [
-        ("https://[::ffff:10.0.0.1]/v1", "::ffff:10.0.0.1"),
-        ("https://[fd00::1]/v1", "fd00::1"),
-    ] {
-        let out = preflight_bin(url);
-        let err = String::from_utf8(out.stderr).unwrap();
-        assert!(!out.status.success(), "{url}");
-        assert!(out.stdout.is_empty(), "{url}");
-        assert_eq!(err, format!("{}\n", fail_line(host, host)), "{url}");
-    }
-}
-
-#[test]
-fn bin_preflight_rejects_an_ipv4_rfc1918_literal() {
-    let out = preflight_bin("https://10.0.0.1/v1");
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
-    assert_eq!(err, format!("{}\n", fail_line("10.0.0.1", "10.0.0.1")));
 }
 
 #[test]

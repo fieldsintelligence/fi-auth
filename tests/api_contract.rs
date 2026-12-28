@@ -3,13 +3,13 @@
 mod common;
 
 use common::{discovery_doc, MockServer};
-use fi_token::cache::{check_cache_path, default_cache_path, CachePathError, PREFLIGHT_CACHE_EXIT};
-use fi_token::callback::Limits;
-use fi_token::config::OidcConfig;
-use fi_token::login::run_login;
-use fi_token::messages::REFRESH_TOKEN_MAY_BE_LIVE;
-use fi_token::oidc::authorize_scope;
-use fi_token::store::{
+use fi_auth::cache::{check_cache_path, default_cache_path, CachePathError, PREFLIGHT_CACHE_EXIT};
+use fi_auth::callback::Limits;
+use fi_auth::config::OidcConfig;
+use fi_auth::login::run_login;
+use fi_auth::messages::REFRESH_TOKEN_MAY_BE_LIVE;
+use fi_auth::oidc::authorize_scope;
+use fi_auth::store::{
     keychain_account, login_store_from, MemoryStore, SecretStore, StoreError, KEYCHAIN_SERVICE,
     PROBE_ACCOUNT, PROBE_VALUE,
 };
@@ -18,23 +18,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const LINE: &str = "fi-token: a refresh token may still be live at the issuer; it was not stored";
+const LINE: &str = "fi-auth: a refresh token may still be live at the issuer; it was not stored";
 
 #[test]
-fn relative_or_empty_fi_token_cache_is_an_error_and_xdg_relative_is_ignored() {
+fn relative_or_empty_fi_auth_cache_is_an_error_and_xdg_relative_is_ignored() {
     #[cfg(windows)]
     let (xdg_abs, home_abs) = (r"C:\c", r"C:\h");
     #[cfg(not(windows))]
     let (xdg_abs, home_abs) = ("/c", "/h");
 
     let rel = default_cache_path(|k| match k {
-        "FI_TOKEN_CACHE" => Some("rel.json".into()),
+        "FI_AUTH_CACHE" => Some("rel.json".into()),
         "XDG_CACHE_HOME" => Some(xdg_abs.into()),
         "HOME" => Some(home_abs.into()),
         _ => None,
     });
     let empty = default_cache_path(|k| match k {
-        "FI_TOKEN_CACHE" => Some(String::new()),
+        "FI_AUTH_CACHE" => Some(String::new()),
         "XDG_CACHE_HOME" => Some(xdg_abs.into()),
         "HOME" => Some(home_abs.into()),
         _ => None,
@@ -47,11 +47,11 @@ fn relative_or_empty_fi_token_cache_is_an_error_and_xdg_relative_is_ignored() {
     for (label, got) in [("relative", rel), ("empty", empty)] {
         let err = match got {
             Err(err @ CachePathError::NotAbsolute) => err,
-            other => panic!("{label} FI_TOKEN_CACHE returned {other:?}"),
+            other => panic!("{label} FI_AUTH_CACHE returned {other:?}"),
         };
         let text = err.to_string();
         assert!(
-            text.contains("FI_TOKEN_CACHE"),
+            text.contains("FI_AUTH_CACHE"),
             "{label} error did not name the variable: {text}"
         );
     }
@@ -59,7 +59,7 @@ fn relative_or_empty_fi_token_cache_is_an_error_and_xdg_relative_is_ignored() {
         xdg_relative.unwrap(),
         std::path::PathBuf::from(home_abs)
             .join(".cache")
-            .join("fi-token")
+            .join("fi-auth")
             .join("token.json"),
         "a relative XDG_CACHE_HOME must still be ignored"
     );
@@ -118,13 +118,13 @@ fn authorize_scope_strips_offline_access_when_a_refresh_token_cannot_be_stored()
 
 #[test]
 fn probe_account_is_fixed_and_memory_store_reuses_unavailable() {
-    assert_eq!(PROBE_ACCOUNT, "fi-token-probe");
-    assert_eq!(PROBE_VALUE, "fi-token-probe");
+    assert_eq!(PROBE_ACCOUNT, "fi-auth-probe");
+    assert_eq!(PROBE_VALUE, "fi-auth-probe");
     assert_ne!(
         PROBE_ACCOUNT,
         keychain_account(
-            "https://ai.fieldsintelligence.com/application/o/fi-token/",
-            "fi-token"
+            "https://ai.fieldsintelligence.com/application/o/fi-auth/",
+            "fi-auth"
         )
     );
     assert!(!PROBE_ACCOUNT.contains('@'));
@@ -165,7 +165,7 @@ fn cache_check_needs_no_store_or_client() {
     std::fs::create_dir(&as_dir).unwrap();
     let err = check_cache_path(&as_dir).unwrap_err();
     assert!(err.contains("directory"), "{err}");
-    assert!(err.starts_with("fi-token: "), "{err}");
+    assert!(err.starts_with("fi-auth: "), "{err}");
 }
 
 #[test]
@@ -293,12 +293,12 @@ fn bad_cache_path_does_not_probe_the_store() {
 #[test]
 fn real_keyring_probe_does_not_touch_the_client_account() {
     if std::env::var("FIELDS_REAL_KEYRING").as_deref() != Ok("1") {
-        println!("fi-token: skipping real keyring probe test; FIELDS_REAL_KEYRING is not 1");
+        println!("fi-auth: skipping real keyring probe test; FIELDS_REAL_KEYRING is not 1");
         return;
     }
-    use fi_token::store::KeyringStore;
-    const ISSUER: &str = "https://fi-token-ci.invalid/probe-account/";
-    const CLIENT_ID: &str = "fi-token-ci-probe-client";
+    use fi_auth::store::KeyringStore;
+    const ISSUER: &str = "https://fi-auth-ci.invalid/probe-account/";
+    const CLIENT_ID: &str = "fi-auth-ci-probe-client";
     const DUMMY: &str = "dummy-refresh-token-not-a-credential";
 
     let store = KeyringStore::new(ISSUER, CLIENT_ID).expect("open Secret Service entry");
@@ -323,7 +323,7 @@ fn real_keyring_probe_does_not_touch_the_client_account() {
     store.delete().expect("delete dummy");
 }
 
-struct RemoveDummy<'a>(&'a fi_token::store::KeyringStore);
+struct RemoveDummy<'a>(&'a fi_auth::store::KeyringStore);
 
 impl Drop for RemoveDummy<'_> {
     fn drop(&mut self) {

@@ -1,6 +1,6 @@
 //! Identity-provider self-service flows opened in the system browser.
 //!
-//! `fi-token` never prompts for, reads, or stores a password, and it never
+//! `fi-auth` never prompts for, reads, or stores a password, and it never
 //! talks to a hardware security key. Commands such as `password` and
 //! `mfa register` resolve a provider URL, preflight the host, and open the
 //! browser. Later self-service commands can reuse [`open_self_service_flow`].
@@ -18,10 +18,10 @@ pub const AUTHENTIK_PASSWORD_CHANGE_PATH: &str = "/if/flow/default-password-chan
 pub const AUTHENTIK_MFA_REGISTER_PATH: &str = "/if/flow/default-authenticator-webauthn-setup/";
 
 /// Printed after the password-change page is opened or shown.
-pub const PASSWORD_CHANGE_GUIDANCE: &str = "fi-token: if the identity provider revokes active sessions after a password change, run fi-token login --fresh to refresh local tokens";
+pub const PASSWORD_CHANGE_GUIDANCE: &str = "fi-auth: if the identity provider revokes active sessions after a password change, run fi-auth login --fresh to refresh local tokens";
 
 /// Printed after the WebAuthn enrollment page is opened or shown.
-pub const MFA_REGISTER_GUIDANCE: &str = "fi-token: insert and touch your YubiKey when prompted in the browser, then verify 2FA by running fi-token login --fresh";
+pub const MFA_REGISTER_GUIDANCE: &str = "fi-auth: insert and touch your YubiKey when prompted in the browser, then verify 2FA by running fi-auth login --fresh";
 
 /// Resolve the password-change URL from config, or from an Authentik issuer.
 ///
@@ -107,13 +107,13 @@ pub fn open_self_service_flow(
     preflight::run(&[url.as_str()], resolver, connector, err)?;
     match opener.open(url.as_str()) {
         Ok(()) => {
-            let _ = writeln!(err, "fi-token: opening your browser to {flow}");
-            let _ = writeln!(err, "fi-token: {url}");
+            let _ = writeln!(err, "fi-auth: opening your browser to {flow}");
+            let _ = writeln!(err, "fi-auth: {url}");
         }
         Err(_) => {
             let _ = writeln!(
                 err,
-                "fi-token: open this link in your browser to {flow}:\n\n  {url}\n"
+                "fi-auth: open this link in your browser to {flow}:\n\n  {url}\n"
             );
         }
     }
@@ -135,7 +135,7 @@ pub fn password_command(
     let url = match resolve_password_change_url(cfg) {
         Ok(url) => url,
         Err(e) => {
-            let _ = writeln!(err, "fi-token: password failed: {e}");
+            let _ = writeln!(err, "fi-auth: password failed: {e}");
             return false;
         }
     };
@@ -149,12 +149,12 @@ pub fn password_command(
         err,
     ) {
         Ok(()) => true,
-        Err(e) if e.starts_with("fi-token: ") => {
+        Err(e) if e.starts_with("fi-auth: ") => {
             let _ = writeln!(err, "{e}");
             false
         }
         Err(e) => {
-            let _ = writeln!(err, "fi-token: password failed: {e}");
+            let _ = writeln!(err, "fi-auth: password failed: {e}");
             false
         }
     }
@@ -172,7 +172,7 @@ pub fn mfa_register_command(
     let url = match resolve_mfa_register_url(cfg) {
         Ok(url) => url,
         Err(e) => {
-            let _ = writeln!(err, "fi-token: mfa register failed: {e}");
+            let _ = writeln!(err, "fi-auth: mfa register failed: {e}");
             return false;
         }
     };
@@ -186,12 +186,12 @@ pub fn mfa_register_command(
         err,
     ) {
         Ok(()) => true,
-        Err(e) if e.starts_with("fi-token: ") => {
+        Err(e) if e.starts_with("fi-auth: ") => {
             let _ = writeln!(err, "{e}");
             false
         }
         Err(e) => {
-            let _ = writeln!(err, "fi-token: mfa register failed: {e}");
+            let _ = writeln!(err, "fi-auth: mfa register failed: {e}");
             false
         }
     }
@@ -208,7 +208,7 @@ mod tests {
     fn cfg(issuer: &str, password_change_url: Option<&str>) -> OidcConfig {
         OidcConfig {
             issuer: issuer.into(),
-            client_id: "fi-token".into(),
+            client_id: "fi-auth".into(),
             scope: "openid".into(),
             password_change_url: password_change_url.map(str::to_string),
             mfa_register_url: None,
@@ -218,7 +218,7 @@ mod tests {
     fn mfa_cfg(issuer: &str, mfa_register_url: Option<&str>) -> OidcConfig {
         OidcConfig {
             issuer: issuer.into(),
-            client_id: "fi-token".into(),
+            client_id: "fi-auth".into(),
             scope: "openid".into(),
             password_change_url: None,
             mfa_register_url: mfa_register_url.map(str::to_string),
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn authentik_issuer_with_trailing_slash() {
         let url = resolve_password_change_url(&cfg(
-            "https://ai.fieldsintelligence.com/application/o/fi-token/",
+            "https://ai.fieldsintelligence.com/application/o/fi-auth/",
             None,
         ))
         .unwrap();
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn authentik_issuer_without_trailing_slash() {
         let url =
-            resolve_password_change_url(&cfg("https://idp.example/application/o/fi-token", None))
+            resolve_password_change_url(&cfg("https://idp.example/application/o/fi-auth", None))
                 .unwrap();
         assert_eq!(
             url.as_str(),
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn authentik_issuer_keeps_custom_port() {
         let url = resolve_password_change_url(&cfg(
-            "https://idp.example:8443/application/o/fi-token/",
+            "https://idp.example:8443/application/o/fi-auth/",
             None,
         ))
         .unwrap();
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn explicit_override_beats_authentik_issuer() {
         let url = resolve_password_change_url(&cfg(
-            "https://idp.example/application/o/fi-token/",
+            "https://idp.example/application/o/fi-auth/",
             Some("https://idp.example/custom/password"),
         ))
         .unwrap();
@@ -358,7 +358,7 @@ mod tests {
         let opener = Rec::ok();
         let mut err = Vec::new();
         let ok = password_command(
-            &cfg("https://idp.example/application/o/fi-token/", None),
+            &cfg("https://idp.example/application/o/fi-auth/", None),
             &opener,
             &PrivateResolver,
             &NoConnector,
@@ -376,7 +376,7 @@ mod tests {
         let opener = Rec::ok();
         let mut err = Vec::new();
         let ok = password_command(
-            &cfg("https://idp.example/application/o/fi-token/", None),
+            &cfg("https://idp.example/application/o/fi-auth/", None),
             &opener,
             &PublicResolver,
             &NoConnector,
@@ -392,7 +392,7 @@ mod tests {
             stderr.contains("opening your browser to change your password"),
             "{stderr}"
         );
-        assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
         assert!(
             stderr.contains("https://idp.example/if/flow/default-password-change/"),
             "{stderr}"
@@ -404,7 +404,7 @@ mod tests {
         let opener = Rec::fail();
         let mut err = Vec::new();
         let ok = password_command(
-            &cfg("https://idp.example/application/o/fi-token/", None),
+            &cfg("https://idp.example/application/o/fi-auth/", None),
             &opener,
             &PublicResolver,
             &NoConnector,
@@ -421,7 +421,7 @@ mod tests {
             stderr.contains("https://idp.example/if/flow/default-password-change/"),
             "{stderr}"
         );
-        assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
         assert!(
             !stderr.contains("opening your browser to change your password"),
             "{stderr}"
@@ -431,7 +431,7 @@ mod tests {
     #[test]
     fn mfa_authentik_issuer_with_trailing_slash() {
         let url = resolve_mfa_register_url(&mfa_cfg(
-            "https://ai.fieldsintelligence.com/application/o/fi-token/",
+            "https://ai.fieldsintelligence.com/application/o/fi-auth/",
             None,
         ))
         .unwrap();
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn mfa_authentik_issuer_without_trailing_slash() {
         let url =
-            resolve_mfa_register_url(&mfa_cfg("https://idp.example/application/o/fi-token", None))
+            resolve_mfa_register_url(&mfa_cfg("https://idp.example/application/o/fi-auth", None))
                 .unwrap();
         assert_eq!(
             url.as_str(),
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn mfa_authentik_issuer_keeps_custom_port() {
         let url = resolve_mfa_register_url(&mfa_cfg(
-            "https://idp.example:8443/application/o/fi-token/",
+            "https://idp.example:8443/application/o/fi-auth/",
             None,
         ))
         .unwrap();
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn mfa_explicit_override_beats_authentik_issuer() {
         let url = resolve_mfa_register_url(&mfa_cfg(
-            "https://idp.example/application/o/fi-token/",
+            "https://idp.example/application/o/fi-auth/",
             Some("https://idp.example/custom/webauthn"),
         ))
         .unwrap();
@@ -501,7 +501,7 @@ mod tests {
         let opener = Rec::ok();
         let mut err = Vec::new();
         let ok = mfa_register_command(
-            &mfa_cfg("https://idp.example/application/o/fi-token/", None),
+            &mfa_cfg("https://idp.example/application/o/fi-auth/", None),
             &opener,
             &PrivateResolver,
             &NoConnector,
@@ -519,7 +519,7 @@ mod tests {
         let opener = Rec::ok();
         let mut err = Vec::new();
         let ok = mfa_register_command(
-            &mfa_cfg("https://idp.example/application/o/fi-token/", None),
+            &mfa_cfg("https://idp.example/application/o/fi-auth/", None),
             &opener,
             &PublicResolver,
             &NoConnector,
@@ -536,7 +536,7 @@ mod tests {
             "{stderr}"
         );
         assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-        assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
         assert!(
             stderr.contains("https://idp.example/if/flow/default-authenticator-webauthn-setup/"),
             "{stderr}"
@@ -548,7 +548,7 @@ mod tests {
         let opener = Rec::fail();
         let mut err = Vec::new();
         let ok = mfa_register_command(
-            &mfa_cfg("https://idp.example/application/o/fi-token/", None),
+            &mfa_cfg("https://idp.example/application/o/fi-auth/", None),
             &opener,
             &PublicResolver,
             &NoConnector,
@@ -566,7 +566,7 @@ mod tests {
             "{stderr}"
         );
         assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-        assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
         assert!(
             !stderr.contains("opening your browser to register your YubiKey"),
             "{stderr}"

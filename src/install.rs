@@ -1,7 +1,7 @@
 //! Shared helpers for harness install commands.
 //!
 //! `install goose` and `install grok` both resolve an absolute
-//! `fi-token` path, require an `https://` model `base_url`, run the same
+//! `fi-auth` path, require an `https://` model `base_url`, run the same
 //! preflight checks, and write the target file atomically.
 
 use crate::config::{self, OidcConfig};
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 pub fn resolve_bin(bin_override: Option<&Path>, current_exe: &Path) -> Result<PathBuf, String> {
     let (path, label) = match bin_override {
         Some(path) => (path, "--bin"),
-        None => (current_exe, "fi-token binary"),
+        None => (current_exe, "fi-auth binary"),
     };
     if path.as_os_str().is_empty() {
         return Err(format!("{label} path is empty"));
@@ -37,6 +37,38 @@ pub fn require_https_base_url(what: &str, base_url: &str) -> Result<(), String> 
         Ok(())
     } else {
         Err(format!("{what} must start with https://, got {base_url}"))
+    }
+}
+
+/// Warn on stderr when a stale previous binary is still on `PATH`.
+///
+/// The check reads `PATH` from `env` so tests can supply a controlled value.
+/// Finding the old binary is non-fatal.
+pub fn warn_stale_previous_binary(env: impl Fn(&str) -> Option<String>, err: &mut dyn Write) {
+    let Some(path) = env("PATH") else {
+        return;
+    };
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let names: &[&str] = if cfg!(windows) {
+        &["fi-token.exe", "fi-token"]
+    } else {
+        &["fi-token"]
+    };
+    for dir in path.split(sep) {
+        if dir.is_empty() {
+            continue;
+        }
+        for name in names {
+            let candidate = Path::new(dir).join(name);
+            if candidate.is_file() {
+                let _ = writeln!(
+                    err,
+                    "fi-auth: warning: found stale {name} on PATH at {}; remove it so clients use fi-auth --token",
+                    candidate.display()
+                );
+                return;
+            }
+        }
     }
 }
 
@@ -75,7 +107,7 @@ pub fn write_atomic_private(path: &Path, body: &str, tmp_stem: &str) -> Result<(
     #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, body, tmp_stem);
-        Err("fi-token supports Linux, macOS, and Windows only".into())
+        Err("fi-auth supports Linux, macOS, and Windows only".into())
     }
 }
 

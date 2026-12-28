@@ -1,33 +1,33 @@
 #!/bin/sh
-# Install the fi-token binary from a GitHub Release.
+# Install the fi-auth binary from a GitHub Release.
 #
-#   curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh
+#   curl -fsSL https://fieldsintelligence.com/install/fi-auth.sh | sh
 #
 # Optional environment:
-#   FI_TOKEN_VERSION      Pin a release tag such as v0.2.0. When unset, the
+#   FI_AUTH_VERSION      Pin a release tag such as v0.2.0. When unset, the
 #                         latest GitHub Release tag is resolved by following
 #                         the /releases/latest redirect.
-#   FI_TOKEN_INSTALL_DIR  Destination directory (default: $HOME/.local/bin).
-#   FI_TOKEN_NO_MODIFY_PATH
+#   FI_AUTH_INSTALL_DIR  Destination directory (default: $HOME/.local/bin).
+#   FI_AUTH_NO_MODIFY_PATH
 #                         When set to 1, do not edit a shell profile if the
 #                         install directory is not on PATH. The installer
 #                         prints the export line instead.
 #
 # Test seams (production defaults stay in force when these are unset):
-#   FI_TOKEN_OS, FI_TOKEN_ARCH, FI_TOKEN_LONG_BIT, FI_TOKEN_DOWNLOAD_BASE,
-#   FI_TOKEN_LATEST_URL
-#   FI_TOKEN_INSTALL_LIB=1  Source this file without running the installer.
+#   FI_AUTH_OS, FI_AUTH_ARCH, FI_AUTH_LONG_BIT, FI_AUTH_DOWNLOAD_BASE,
+#   FI_AUTH_LATEST_URL
+#   FI_AUTH_INSTALL_LIB=1  Source this file without running the installer.
 
 set -eu
 
-DEFAULT_DOWNLOAD_BASE='https://github.com/fieldsintelligence/fi-token/releases/download'
-DEFAULT_LATEST_URL='https://github.com/fieldsintelligence/fi-token/releases/latest'
+DEFAULT_DOWNLOAD_BASE='https://github.com/fieldsintelligence/fi-auth/releases/download'
+DEFAULT_LATEST_URL='https://github.com/fieldsintelligence/fi-auth/releases/latest'
 
 workdir=''
 install_tmp=''
 
 die() {
-	printf 'fi-token install: %s\n' "$1" >&2
+	printf 'fi-auth install: %s\n' "$1" >&2
 	exit 1
 }
 
@@ -105,16 +105,16 @@ detect_target() {
 }
 
 host_os() {
-	if [ "${FI_TOKEN_OS+set}" = set ]; then
-		printf '%s\n' "$FI_TOKEN_OS"
+	if [ "${FI_AUTH_OS+set}" = set ]; then
+		printf '%s\n' "$FI_AUTH_OS"
 	else
 		uname -s
 	fi
 }
 
 host_arch() {
-	if [ "${FI_TOKEN_ARCH+set}" = set ]; then
-		printf '%s\n' "$FI_TOKEN_ARCH"
+	if [ "${FI_AUTH_ARCH+set}" = set ]; then
+		printf '%s\n' "$FI_AUTH_ARCH"
 	else
 		uname -m
 	fi
@@ -123,11 +123,11 @@ host_arch() {
 # Userland pointer width. `uname -m` reports the kernel architecture, so a
 # 32-bit Raspberry Pi OS userland on a 64-bit kernel still prints aarch64.
 host_long_bit() {
-	if [ "${FI_TOKEN_LONG_BIT+set}" = set ]; then
-		if [ -z "$FI_TOKEN_LONG_BIT" ]; then
-			die "FI_TOKEN_LONG_BIT is empty"
+	if [ "${FI_AUTH_LONG_BIT+set}" = set ]; then
+		if [ -z "$FI_AUTH_LONG_BIT" ]; then
+			die "FI_AUTH_LONG_BIT is empty"
 		fi
-		printf '%s\n' "$FI_TOKEN_LONG_BIT"
+		printf '%s\n' "$FI_AUTH_LONG_BIT"
 	else
 		need_cmd getconf
 		bits=$(getconf LONG_BIT) || die "could not detect userland bitness with getconf LONG_BIT"
@@ -162,24 +162,24 @@ parse_tag_from_url() {
 
 resolve_latest_tag() {
 	need_cmd curl
-	latest_url=${FI_TOKEN_LATEST_URL:-$DEFAULT_LATEST_URL}
+	latest_url=${FI_AUTH_LATEST_URL:-$DEFAULT_LATEST_URL}
 	effective=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$latest_url") || die "could not resolve the latest release from $latest_url"
 	parse_tag_from_url "$effective"
 }
 
 resolve_version() {
-	if [ "${FI_TOKEN_VERSION+set}" = set ]; then
-		if [ -z "$FI_TOKEN_VERSION" ] || ! valid_release_tag "$FI_TOKEN_VERSION"; then
-			die "FI_TOKEN_VERSION must be a release tag such as v0.2.0"
+	if [ "${FI_AUTH_VERSION+set}" = set ]; then
+		if [ -z "$FI_AUTH_VERSION" ] || ! valid_release_tag "$FI_AUTH_VERSION"; then
+			die "FI_AUTH_VERSION must be a release tag such as v0.2.0"
 		fi
-		printf '%s\n' "$FI_TOKEN_VERSION"
+		printf '%s\n' "$FI_AUTH_VERSION"
 	else
 		resolve_latest_tag
 	fi
 }
 
 download_base() {
-	base=${FI_TOKEN_DOWNLOAD_BASE:-$DEFAULT_DOWNLOAD_BASE}
+	base=${FI_AUTH_DOWNLOAD_BASE:-$DEFAULT_DOWNLOAD_BASE}
 	while [ "${base%/}" != "$base" ]; do
 		base=${base%/}
 	done
@@ -314,7 +314,7 @@ path_export_line() {
 }
 
 warn() {
-	printf 'fi-token install: warning: %s\n' "$1" >&2
+	printf 'fi-auth install: warning: %s\n' "$1" >&2
 }
 
 print_manual_path_instructions() {
@@ -382,7 +382,7 @@ ensure_path_configured() {
 	export_line=$(path_export_line "$dir")
 	rc_file=''
 
-	if [ "${FI_TOKEN_NO_MODIFY_PATH:-}" = 1 ]; then
+	if [ "${FI_AUTH_NO_MODIFY_PATH:-}" = 1 ]; then
 		if [ -n "${HOME:-}" ]; then
 			rc_file=$(shell_rc_file)
 		fi
@@ -403,7 +403,7 @@ ensure_path_configured() {
 	0)
 		printf '\n%s is not on PATH.\n' "$dir"
 		printf 'Added %s to %s\n' "$dir" "$rc_file"
-		printf 'Reload your shell to use fi-token in this session:\n\n'
+		printf 'Reload your shell to use fi-auth in this session:\n\n'
 		printf '  source %s\n\n' "$rc_file"
 		printf 'or open a new terminal.\n'
 		;;
@@ -427,10 +427,10 @@ install_binary() {
 	dest_dir=$2
 	mkdir -p "$dest_dir"
 	chmod 0755 "$dest_dir"
-	install_tmp=$(mktemp "$dest_dir/.fi-token.XXXXXX")
+	install_tmp=$(mktemp "$dest_dir/.fi-auth.XXXXXX")
 	cp "$src" "$install_tmp"
 	chmod 0755 "$install_tmp"
-	mv -f "$install_tmp" "$dest_dir/fi-token"
+	mv -f "$install_tmp" "$dest_dir/fi-auth"
 	install_tmp=''
 }
 
@@ -457,13 +457,13 @@ main() {
 	target=$(detect_target "$os" "$arch")
 
 	tag=$(resolve_version)
-	archive="fi-token-${tag}-${target}.tar.gz"
+	archive="fi-auth-${tag}-${target}.tar.gz"
 	base=$(download_base)
 
-	if [ -z "${FI_TOKEN_INSTALL_DIR:-}" ] && [ -z "${HOME:-}" ]; then
-		die "HOME is not set; set FI_TOKEN_INSTALL_DIR to choose an install directory"
+	if [ -z "${FI_AUTH_INSTALL_DIR:-}" ] && [ -z "${HOME:-}" ]; then
+		die "HOME is not set; set FI_AUTH_INSTALL_DIR to choose an install directory"
 	fi
-	install_dir=${FI_TOKEN_INSTALL_DIR:-$HOME/.local/bin}
+	install_dir=${FI_AUTH_INSTALL_DIR:-$HOME/.local/bin}
 
 	workdir=$(mktemp -d)
 	download "$base/$tag/$archive" "$workdir/$archive"
@@ -474,24 +474,24 @@ main() {
 	if ! tar -xzf "$workdir/$archive" -C "$workdir/extract"; then
 		die "could not extract $archive"
 	fi
-	if [ ! -f "$workdir/extract/fi-token" ]; then
-		die "archive $archive did not contain fi-token at the archive root"
+	if [ ! -f "$workdir/extract/fi-auth" ]; then
+		die "archive $archive did not contain fi-auth at the archive root"
 	fi
 
-	install_binary "$workdir/extract/fi-token" "$install_dir"
+	install_binary "$workdir/extract/fi-auth" "$install_dir"
 
-	printf 'Installed fi-token %s to %s/fi-token\n' "$tag" "$install_dir"
+	printf 'Installed fi-auth %s to %s/fi-auth\n' "$tag" "$install_dir"
 
 	if ! path_contains_dir "$install_dir"; then
 		ensure_path_configured "$install_dir"
 	fi
 
 	printf '\nNext steps:\n'
-	printf '  fi-token login\n'
-	printf '  fi-token install grok\n'
-	printf '  fi-token install goose\n'
+	printf '  fi-auth login\n'
+	printf '  fi-auth install grok\n'
+	printf '  fi-auth install goose\n'
 }
 
-if [ "${FI_TOKEN_INSTALL_LIB:-}" != 1 ]; then
+if [ "${FI_AUTH_INSTALL_LIB:-}" != 1 ]; then
 	main "$@"
 fi

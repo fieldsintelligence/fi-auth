@@ -267,7 +267,7 @@ fn windows_job_is_wired_into_ci() {
         "cargo clippy --all-targets --locked -- -D warnings",
         "cargo test --locked",
         "FIELDS_REAL_KEYRING",
-        "fi-token: real keyring round-trip stored, read, and deleted",
+        "fi-auth: real keyring round-trip stored, read, and deleted",
     ] {
         assert!(
             win_body.contains(want),
@@ -307,7 +307,7 @@ fn jobs_run_fmt_clippy_locked_tests_and_real_keyring() {
         "dbus-run-session",
         "org.freedesktop.secrets",
         "FIELDS_REAL_KEYRING",
-        "fi-token: real keyring round-trip stored, read, and deleted",
+        "fi-auth: real keyring round-trip stored, read, and deleted",
     ] {
         assert!(wf.contains(want), "PASS needs `{want}` in the workflow");
     }

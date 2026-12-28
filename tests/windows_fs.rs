@@ -4,12 +4,12 @@
 //! existing files, and Windows environment-variable path resolution.
 #![cfg(windows)]
 
-use fi_token::cache::{
+use fi_auth::cache::{
     check_cache_path, default_cache_path, read_valid_token, write_cache, CachedToken, PrintError,
 };
-use fi_token::config::default_config_path;
-use fi_token::goose;
-use fi_token::grok_build;
+use fi_auth::config::default_config_path;
+use fi_auth::goose;
+use fi_auth::grok_build;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -105,11 +105,11 @@ fn windows_default_paths_use_appdata_localappdata_and_userprofile() {
 
     assert_eq!(
         default_config_path(env(&[("APPDATA", appdata), ("USERPROFILE", profile)])),
-        Some(PathBuf::from(appdata).join("fi-token").join("config.json"))
+        Some(PathBuf::from(appdata).join("fi-auth").join("config.json"))
     );
     assert_eq!(
         default_cache_path(env(&[("LOCALAPPDATA", local), ("USERPROFILE", profile)])),
-        Ok(PathBuf::from(local).join("fi-token").join("token.json"))
+        Ok(PathBuf::from(local).join("fi-auth").join("token.json"))
     );
     assert_eq!(
         goose::config_dir(env(&[("APPDATA", appdata), ("USERPROFILE", profile)])).unwrap(),

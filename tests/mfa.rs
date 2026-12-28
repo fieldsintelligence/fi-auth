@@ -1,13 +1,13 @@
-//! `fi-token mfa register` URL resolution, browser launch, and CLI dispatch.
+//! `fi-auth mfa register` URL resolution, browser launch, and CLI dispatch.
 //!
 //! Fakes only: no real browser, DNS, or identity provider.
 
-use fi_token::account::{
+use fi_auth::account::{
     mfa_register_command, open_self_service_flow, resolve_mfa_register_url, MFA_REGISTER_GUIDANCE,
 };
-use fi_token::config::OidcConfig;
-use fi_token::login::BrowserOpener;
-use fi_token::preflight::{Connector, Resolver};
+use fi_auth::config::OidcConfig;
+use fi_auth::login::BrowserOpener;
+use fi_auth::preflight::{Connector, Resolver};
 use std::net::{IpAddr, SocketAddr};
 use std::process::Command;
 use std::sync::Mutex;
@@ -16,7 +16,7 @@ use std::time::Duration;
 fn cfg(issuer: &str, mfa_register_url: Option<&str>) -> OidcConfig {
     OidcConfig {
         issuer: issuer.into(),
-        client_id: "fi-token".into(),
+        client_id: "fi-auth".into(),
         scope: "openid".into(),
         password_change_url: None,
         mfa_register_url: mfa_register_url.map(str::to_string),
@@ -86,17 +86,16 @@ impl Connector for NoConnector {
 #[test]
 fn resolve_authentik_with_and_without_slash_and_port() {
     let with_slash =
-        resolve_mfa_register_url(&cfg("https://idp.example/application/o/fi-token/", None))
-            .unwrap();
+        resolve_mfa_register_url(&cfg("https://idp.example/application/o/fi-auth/", None)).unwrap();
     assert_eq!(
         with_slash.as_str(),
         "https://idp.example/if/flow/default-authenticator-webauthn-setup/"
     );
     let without =
-        resolve_mfa_register_url(&cfg("https://idp.example/application/o/fi-token", None)).unwrap();
+        resolve_mfa_register_url(&cfg("https://idp.example/application/o/fi-auth", None)).unwrap();
     assert_eq!(without.as_str(), with_slash.as_str());
     let port = resolve_mfa_register_url(&cfg(
-        "https://idp.example:8443/application/o/fi-token/",
+        "https://idp.example:8443/application/o/fi-auth/",
         None,
     ))
     .unwrap();
@@ -117,7 +116,7 @@ fn resolve_non_authentik_requires_override() {
 #[test]
 fn resolve_override_wins() {
     let url = resolve_mfa_register_url(&cfg(
-        "https://idp.example/application/o/fi-token/",
+        "https://idp.example/application/o/fi-auth/",
         Some("https://accounts.example/webauthn"),
     ))
     .unwrap();
@@ -149,7 +148,7 @@ fn mfa_register_success_writes_guidance_only_to_stderr() {
     let opener = Rec::ok();
     let mut err = Vec::new();
     let ok = mfa_register_command(
-        &cfg("https://idp.example/application/o/fi-token/", None),
+        &cfg("https://idp.example/application/o/fi-auth/", None),
         &opener,
         &PublicResolver,
         &NoConnector,
@@ -159,7 +158,7 @@ fn mfa_register_success_writes_guidance_only_to_stderr() {
     assert!(ok, "{stderr}");
     assert_eq!(opener.urls().len(), 1);
     assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-    assert!(stderr.contains("fi-token login --fresh"), "{stderr}");
+    assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
     assert!(
         stderr.contains("opening your browser to register your YubiKey"),
         "{stderr}"
@@ -171,7 +170,7 @@ fn mfa_register_opener_failure_prints_fallback_url() {
     let opener = Rec::fail();
     let mut err = Vec::new();
     let ok = mfa_register_command(
-        &cfg("https://idp.example/application/o/fi-token/", None),
+        &cfg("https://idp.example/application/o/fi-auth/", None),
         &opener,
         &PublicResolver,
         &NoConnector,
@@ -195,7 +194,7 @@ fn mfa_register_preflight_failure_exits_nonzero_without_browser() {
     let opener = Rec::ok();
     let mut err = Vec::new();
     let ok = mfa_register_command(
-        &cfg("https://idp.example/application/o/fi-token/", None),
+        &cfg("https://idp.example/application/o/fi-auth/", None),
         &opener,
         &PrivateResolver,
         &NoConnector,
@@ -209,7 +208,7 @@ fn mfa_register_preflight_failure_exits_nonzero_without_browser() {
 
 #[test]
 fn bin_mfa_missing_subcommand_exits_2() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .arg("mfa")
         .env_clear()
         .output()
@@ -218,12 +217,12 @@ fn bin_mfa_missing_subcommand_exits_2() {
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("mfa requires a subcommand"), "{err}");
-    assert!(err.contains("usage: fi-token"), "{err}");
+    assert!(err.contains("usage: fi-auth"), "{err}");
 }
 
 #[test]
 fn bin_mfa_unknown_subcommand_exits_2() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .args(["mfa", "list"])
         .env_clear()
         .output()
@@ -232,12 +231,12 @@ fn bin_mfa_unknown_subcommand_exits_2() {
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("unknown mfa subcommand"), "{err}");
-    assert!(err.contains("usage: fi-token"), "{err}");
+    assert!(err.contains("usage: fi-auth"), "{err}");
 }
 
 #[test]
 fn bin_mfa_register_extra_args_exit_2() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .args(["mfa", "register", "--bogus"])
         .env_clear()
         .output()
@@ -245,12 +244,12 @@ fn bin_mfa_register_extra_args_exit_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("usage: fi-token"), "{err}");
+    assert!(err.contains("usage: fi-auth"), "{err}");
 }
 
 #[test]
 fn bin_help_documents_mfa_register() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .arg("help")
         .env_clear()
         .output()
@@ -266,7 +265,7 @@ fn bin_help_documents_mfa_register() {
 #[test]
 fn bin_mfa_register_non_authentik_without_override_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-token"))
+    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
         .args(["mfa", "register"])
         .env_clear()
         .env("HOME", dir.path())
@@ -274,7 +273,7 @@ fn bin_mfa_register_non_authentik_without_override_fails_closed() {
             "FIELDS_OIDC_ISSUER",
             "https://login.microsoftonline.com/tenant/v2.0",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
         .output()
         .unwrap();
     assert!(!out.status.success());

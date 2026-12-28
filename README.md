@@ -1,6 +1,6 @@
-# fi-token
+# fi-auth
 
-`fi-token` is a small, standalone sign-in helper. It gets a short-lived
+`fi-auth` is a small, standalone sign-in helper. It gets a short-lived
 access token from the identity provider (Authentik / Entra) and
 prints that token for any program that needs one. It is not tied to any
 harness. The model never sees the credentials.
@@ -16,13 +16,13 @@ harness. The model never sees the credentials.
 On macOS and Linux, install the latest release with:
 
 ```sh
-curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh
+curl -fsSL https://fieldsintelligence.com/install/fi-auth.sh | sh
 ```
 
 That script detects the OS, CPU, and Linux userland bitness, downloads
-the matching `fi-token-<tag>-<target>.tar.gz` from
-[GitHub Releases](https://github.com/fieldsintelligence/fi-token/releases),
-checks it against `SHA256SUMS.txt`, and installs `fi-token` to
+the matching `fi-auth-<tag>-<target>.tar.gz` from
+[GitHub Releases](https://github.com/fieldsintelligence/fi-auth/releases),
+checks it against `SHA256SUMS.txt`, and installs `fi-auth` to
 `$HOME/.local/bin`. On Linux it selects a static musl build:
 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, or
 `armv7-unknown-linux-musleabihf`. 32-bit Raspberry Pi OS (`armhf`) is
@@ -31,70 +31,70 @@ supported, including when a 64-bit kernel reports `aarch64` from
 appends an `export PATH=...` line to your shell profile: `$HOME/.zshrc`
 for zsh, `$HOME/.bashrc` for bash, and `$HOME/.profile` otherwise. Open a
 new terminal, or `source` that file, so the current shell can find
-`fi-token`. Pin a release or choose another directory with:
+`fi-auth`. Pin a release or choose another directory with:
 
 ```sh
-FI_TOKEN_VERSION=v0.2.0 FI_TOKEN_INSTALL_DIR="$HOME/bin" \
-  sh -c "$(curl -fsSL https://fieldsintelligence.com/install/fi-token.sh)"
+FI_AUTH_VERSION=v0.2.0 FI_AUTH_INSTALL_DIR="$HOME/bin" \
+  sh -c "$(curl -fsSL https://fieldsintelligence.com/install/fi-auth.sh)"
 ```
 
 Or export those variables before the `curl | sh` pipeline. To leave your
-shell profile unchanged, set `FI_TOKEN_NO_MODIFY_PATH=1`; the installer
+shell profile unchanged, set `FI_AUTH_NO_MODIFY_PATH=1`; the installer
 then prints the `export PATH=...` line for you to add yourself.
 
 On Windows, install the latest release with Windows PowerShell 5.1 or
 PowerShell 7:
 
 ```powershell
-irm https://fieldsintelligence.com/install/fi-token.ps1 | iex
+irm https://fieldsintelligence.com/install/fi-auth.ps1 | iex
 ```
 
-That script downloads `fi-token-<tag>-x86_64-pc-windows-msvc.zip` from
+That script downloads `fi-auth-<tag>-x86_64-pc-windows-msvc.zip` from
 GitHub Releases, checks it against `SHA256SUMS.txt`, and installs
-`fi-token.exe` to `%LOCALAPPDATA%\Programs\fi-token\bin`
-(`Join-Path $env:LOCALAPPDATA 'Programs\fi-token\bin'`). If
+`fi-auth.exe` to `%LOCALAPPDATA%\Programs\fi-auth\bin`
+(`Join-Path $env:LOCALAPPDATA 'Programs\fi-auth\bin'`). If
 `LOCALAPPDATA` is unset, the destination is `$HOME\.local\bin`. Pin a
 release or choose another directory with:
 
 ```powershell
-$env:FI_TOKEN_VERSION = "v0.3.0"
-$env:FI_TOKEN_INSTALL_DIR = "$env:LOCALAPPDATA\Programs\fi-token\bin"
-irm https://fieldsintelligence.com/install/fi-token.ps1 | iex
+$env:FI_AUTH_VERSION = "v0.3.0"
+$env:FI_AUTH_INSTALL_DIR = "$env:LOCALAPPDATA\Programs\fi-auth\bin"
+irm https://fieldsintelligence.com/install/fi-auth.ps1 | iex
 ```
 
 If you prefer to unpack a release yourself, download the archive for your
 platform from GitHub Releases and check it against `SHA256SUMS.txt` from
-the same release. Archives are named `fi-token-<tag>-<target>` and hold
-`fi-token` (or `fi-token.exe` on Windows), `LICENSE`, and `README.md` at
+the same release. Archives are named `fi-auth-<tag>-<target>` and hold
+`fi-auth` (or `fi-auth.exe` on Windows), `LICENSE`, and `README.md` at
 the archive root. Windows uses the `.zip`
-`fi-token-<tag>-x86_64-pc-windows-msvc.zip`. Checksums, `cargo binstall`,
+`fi-auth-<tag>-x86_64-pc-windows-msvc.zip`. Checksums, `cargo binstall`,
 and `cargo install` are under [Reference: Install](#install-1).
 
 ## How it works
 
 Think of it as a hotel key card.
 
-1. **Check in once.** Run `fi-token login`. Your browser opens to the sign-in
-   page, and you sign in the usual way. `fi-token` never sees your
+1. **Check in once.** Run `fi-auth login`. Your browser opens to the sign-in
+   page, and you sign in the usual way. `fi-auth` never sees your
    password.
 2. **Get two cards.** The sign-in page gives back a short-lived pass, good
    for minutes, and a longer-lived renewal card. The renewal card goes into
    the OS's locked keychain.
 3. **Show the pass at every door.** Each time the harness talks to the
-   model, it asks `fi-token print` for a pass. If the current pass is still
-   good, that pass is reused. If the pass has expired, `fi-token` uses the
+   model, it asks `fi-auth --token` for a pass. If the current pass is still
+   good, that pass is reused. If the pass has expired, `fi-auth` uses the
    renewal card to get a new one, without bothering you.
 4. **No pass, no entry.** If the renewal card is gone or revoked,
-   `fi-token print` prints nothing and exits non-zero, so the harness
+   `fi-auth --token` prints nothing and exits non-zero, so the harness
    stops. There is no fallback.
-5. **The model never holds a card.** Only `fi-token` holds the cards, outside
+5. **The model never holds a card.** Only `fi-auth` holds the cards, outside
    the chat. The sign-in provider can revoke the renewal card at any time,
    and access then ends.
 
 ```mermaid
 sequenceDiagram
   participant You as User
-  participant FT as fi-token
+  participant FT as fi-auth
   participant IDP as Sign-in provider (Authentik / Entra)
   participant H as Harness (goose, grok, ...)
   participant M as FI model
@@ -103,25 +103,25 @@ sequenceDiagram
   You->>IDP: sign in
   IDP-->>FT: short pass + renewal card
   FT->>FT: renewal card to keychain
-  H->>FT: need a pass (fi-token print)
+  H->>FT: need a pass (fi-auth --token)
   FT-->>H: short pass (renew if expired)
   H->>M: chat + pass
   M-->>H: answer
 ```
 
-In more technical terms: `fi-token` is a public OIDC client (PKCE S256, no
+In more technical terms: `fi-auth` is a public OIDC client (PKCE S256, no
 client secret). `login` opens the system browser to
 `http://127.0.0.1:8765/start`, and the identity provider redirects to
 `http://127.0.0.1:8765/callback`. The refresh token is stored only in the
 OS keychain. The access token, its expiry, and the ID token (when the
-issuer sends one) go to a mode `0600` cache file. `print` writes a
+issuer sends one) go to a mode `0600` cache file. `--token` writes a
 still-valid cached access token to stdout, or
 refreshes once from the keychain, or fails closed: nothing on stdout, and
 a non-zero exit.
 
 ## Where it fits
 
-`fi-token` sits beside the harness, not inside it. It talks to the identity
+`fi-auth` sits beside the harness, not inside it. It talks to the identity
 provider to get tokens. The harness sends those tokens to the
 Fields Intelligence model endpoint.
 
@@ -134,7 +134,7 @@ flowchart TB
 
   subgraph LOCAL["User computer"]
     direction LR
-    FT[fi-token]
+    FT[fi-auth]
     H["Harness (goose, grok, …)"]
     K[OS keychain]
   end
@@ -142,7 +142,7 @@ flowchart TB
   FT -->|login / renew| IDP
   IDP -->|short pass + renewal card| FT
   FT --- K
-  H -->|fi-token print| FT
+  H -->|fi-auth --token| FT
   FT -->|short pass| H
   H -->|chat + pass| MODEL
   MODEL -->|answer| H
@@ -150,12 +150,12 @@ flowchart TB
 
 The default model endpoint is `https://ai.fieldsintelligence.com/v1`. The
 default model name is `fields-core`. The default issuer is
-`https://ai.fieldsintelligence.com/application/o/fi-token/`, and the
-default client id is `fi-token`.
+`https://ai.fieldsintelligence.com/application/o/fi-auth/`, and the
+default client id is `fi-auth`.
 
 ## Using it with harnesses
 
-Any client can use `fi-token` if it lets you set the base URL and pass a
+Any client can use `fi-auth` if it lets you set the base URL and pass a
 bearer key. It works best when the client runs a key command on each
 request, or when the pass expires, because the pass lasts only minutes.
 
@@ -166,15 +166,15 @@ goose already has that hook. The provider file
 Intelligence provider, points `base_url` at
 `https://ai.fieldsintelligence.com/v1`, offers models `fields-core`,
 `fields-aux`, then `fields-sec` with `"context_limit": 262144` on each,
-and sets `auth.command` to `fi-token print`. goose refreshes the command
+and sets `auth.command` to `fi-auth --token`. goose refreshes the command
 every `refresh_interval` of 60 seconds, with a 15 second timeout.
 
-Install the `fi-token` binary first (see [Install](#install)), then
+Install the `fi-auth` binary first (see [Install](#install)), then
 write the provider file with:
 
 ```sh
 cargo build --release --locked
-./target/release/fi-token install goose
+./target/release/fi-auth install goose
 ```
 
 `install goose` copies the provider file into goose's `custom_providers`
@@ -182,7 +182,7 @@ directory. It rewrites `auth.command` to the absolute path of the running
 binary (`std::env::current_exe()`), or to `--bin PATH` when that flag is
 set, because goose runs that command without a shell (no `~` or `$VAR`
 expansion, and the macOS desktop app does not get your shell `PATH`). It
-then runs the same preflight check as `fi-token preflight` on the
+then runs the same internal preflight check on the
 configured issuer and on the provider `base_url`. If preflight fails, the
 provider file is not written. Honour `GOOSE_PATH_ROOT` and
 `XDG_CONFIG_HOME` the same way goose does: the provider file lands under
@@ -191,7 +191,7 @@ otherwise under `$XDG_CONFIG_HOME/goose`, `%APPDATA%\Block\goose\config` on Wind
 
 After install:
 
-1. Run `fi-token login`.
+1. Run `fi-auth login`.
 2. In goose, pick the "Fields Intelligence" provider and model
    `fields-core` (or `fields-aux` or `fields-sec`).
 
@@ -207,20 +207,20 @@ grok-build reads per-model auth providers from the trusted user file
 file is shared with the rest of the user's grok-build settings, so
 install merges into it.
 
-Install the `fi-token` binary first (see [Install](#install)), then
+Install the `fi-auth` binary first (see [Install](#install)), then
 merge the Fields models with:
 
 ```sh
 cargo build --release --locked
-./target/release/fi-token install grok
+./target/release/fi-auth install grok
 ```
 
 `install grok` writes `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). It upserts:
 
 ```toml
 [auth_provider.fields]
-command = "<absolute path to fi-token>"
-args = ["print"]
+command = "<absolute path to fi-auth>"
+args = ["--token"]
 
 [model.fields-core]
 model = "fields-core"
@@ -254,7 +254,7 @@ another default is already configured, install keeps it unless
 `--set-default` is passed; the command then prints a note that mentions
 `--set-default` or selecting `fields-core` in grok.
 
-It then runs the same preflight check as `fi-token preflight` on the
+It then runs the same internal preflight check on the
 configured issuer and on `https://ai.fieldsintelligence.com/v1`. If
 preflight fails, an existing `config.toml` is left untouched and a new
 file is not created. Invalid existing TOML is also left unchanged.
@@ -264,7 +264,7 @@ in the grok-build README.
 
 After install:
 
-1. Run `fi-token login`.
+1. Run `fi-auth login`.
 2. Start `grok`. If another default model is still configured, pass
    `--set-default` on a later install or select `fields-core` in grok.
 
@@ -280,7 +280,7 @@ If the client lets you set a base URL and an API key, but reads the key
 only once at start-up, you can start it with a fresh pass:
 
 ```sh
-OPENAI_API_KEY="$(fi-token print)"
+OPENAI_API_KEY="$(fi-auth --token)"
 ```
 
 Set that client's base URL to `https://ai.fieldsintelligence.com/v1`. Use
@@ -299,7 +299,7 @@ This path has not yet been tested end to end against
 
 ```sh
 curl -sS https://ai.fieldsintelligence.com/v1/models \
-  -H "Authorization: Bearer $(fi-token print)"
+  -H "Authorization: Bearer $(fi-auth --token)"
 ```
 
 This one-liner has not yet been tested end to end against
@@ -310,43 +310,46 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-token [print|login|logout|password|mfa|preflight|install|help]
+usage: fi-auth [--token] [login|logout|password|mfa|install|help]
 ```
 
-`print` is the default.
+Running `fi-auth` with no arguments prints this help and exits 0.
 
 | Command | What it does |
 | --- | --- |
-| `fi-token login` | Sign in with the browser (OIDC + PKCE S256). |
-| `fi-token login --fresh` | Same as `login`, and send `prompt=login` so the provider asks for credentials even when a browser session is still live. |
-| `fi-token print` | Print an access token to stdout, refreshing it if needed, or fail with no token on stdout. |
-| `fi-token logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
-| `fi-token logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
-| `fi-token password` | Open the identity provider's self-service password-change page in the browser. `fi-token` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-token login --fresh` if the provider revoked the current session. |
-| `fi-token mfa register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-token` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-token login --fresh` to verify 2FA. |
-| `fi-token preflight [URL...]` | Check that each host is a public address, or a Fields mesh address that accepts a TCP connection. With no URLs, check the configured issuer. `login` runs the same check before discovery. |
-| `fi-token preflight --cache` | Check only that the token cache path is usable. No keychain and no network. Exit 0 when the path is usable. Exit 5 when it is not, with one stderr line and no token. |
-| `fi-token install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
-| `fi-token install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-token` path into `[auth_provider.fields].command`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
-| `fi-token help` | Print the usage text. `-h` and `--help` do the same. |
+| `fi-auth login` | Sign in with the browser (OIDC + PKCE S256). |
+| `fi-auth login --fresh` | Probe the browser session with `prompt=none`, then finish sign-in in the same tab. A logged-out session continues to a plain authorize request. A live session continues to authorize with `prompt=login`. |
+| `fi-auth --token` | Print an access token to stdout, refreshing it if needed, or fail with no token on stdout. |
+| `fi-auth logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
+| `fi-auth logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
+| `fi-auth password` | Open the identity provider's self-service password-change page in the browser. `fi-auth` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-auth login --fresh` if the provider revoked the current session. |
+| `fi-auth mfa register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-auth login --fresh` to verify 2FA. |
+| `fi-auth install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path and `auth.args` to `--token`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
+| `fi-auth install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-auth` path into `[auth_provider.fields].command` and `args = ["--token"]`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
+| `fi-auth help` | Print the usage text. `-h` and `--help` do the same. Running `fi-auth` with no arguments does the same. |
+| `fi-auth --version` | Print `fi-auth` and the package version. `-V` does the same. |
 
 `login` opens the system browser to `http://127.0.0.1:8765/start` (`open`
 on macOS, `xdg-open` on Linux, `cmd /c start` on Windows) and waits up to
-5 minutes. That page redirects to the Fields sign-in page. Every visit
-before the browser returns, or before the wait ends, redirects to the same
-authorize URL (same `state` and PKCE challenge). The command prints the
-link only when it cannot open a browser. That printed line is a fallback.
+5 minutes. That page redirects to the Fields sign-in page. For plain
+`login`, every visit before the browser returns, or before the wait ends,
+redirects to the same authorize URL (same `state` and PKCE challenge).
+`login --fresh` uses a probe hop and then a final hop in the same tab.
+The command prints the link only when it cannot open a browser. That
+printed line is a fallback.
 
 After sign-in completes, or after the 5 minute wait, `/start` responds
-410 Gone with: "This sign-in link has expired. Run fi-token login again."
-After the `fi-token login` process exits, a later visit to `/start` gets
+410 Gone with: "This sign-in link has expired. Run fi-auth login again."
+After the `fi-auth login` process exits, a later visit to `/start` gets
 "connection refused", not the 410 page.
 
 The terminal never shows the state, the PKCE challenge or verifier, the
-authorization code, or any token. `fi-token login --fresh` adds
-`prompt=login` to the authorize request so Authentik asks for credentials
-even when its browser session is still live. The authorization code is
-exchanged once. The default scope is `openid offline_access tenant_id`.
+authorization code, or any token. `fi-auth login --fresh` first sends
+`prompt=none`. If the provider returns `login_required`, the callback
+redirects in the same tab to a plain authorize request. If the probe
+returns a code, that code is discarded and the callback redirects to
+authorize with `prompt=login`. The final authorization code is exchanged
+once. The default scope is `openid offline_access tenant_id`.
 `tenant_id` is required so the gateway accepts the access token; the
 identity provider sets the value.
 
@@ -358,7 +361,7 @@ the configured scope lists it. If a refresh token arrives and is not
 stored, login writes no cache file and exits non-zero with exactly:
 
 ```
-fi-token: a refresh token may still be live at the issuer; it was not stored
+fi-auth: a refresh token may still be live at the issuer; it was not stored
 ```
 
 That line contains no token.
@@ -378,8 +381,8 @@ out of other FI web apps (Fields Chat). The local cache file and the
 keychain entry are deleted after those steps. If the revocation endpoint
 is missing, the network fails, or the server returns a non-2xx status,
 logout still deletes the local state, prints
-`fi-token: warning: issuer revoke did not complete: ...` on stderr, and
-exits 0. `fi-token logout --local-only` skips the issuer and the browser.
+`fi-auth: warning: issuer revoke did not complete: ...` on stderr, and
+exits 0. `fi-auth logout --local-only` skips the issuer and the browser.
 
 `password` never handles the password itself. It resolves a password-change
 URL, runs the same host preflight as `login`, and opens that URL in the
@@ -391,7 +394,7 @@ form `<origin>/application/o/<slug>/` (trailing slash optional) maps to
 the override. If the browser cannot be opened, `password` prints the URL on
 stderr. Stdout stays empty. After a successful password change, some
 providers revoke active sessions and refresh tokens; run
-`fi-token login --fresh` to sign in again and refresh the local tokens.
+`fi-auth login --fresh` to sign in again and refresh the local tokens.
 
 `mfa register` never talks to the YubiKey itself. WebAuthn enrollment is
 bound to the identity provider's origin, so the command resolves an
@@ -403,17 +406,17 @@ slash optional) maps to
 `<origin>/if/flow/default-authenticator-webauthn-setup/`. Other identity
 providers need the override. If the browser cannot be opened, `mfa register`
 prints the URL on stderr. Stdout stays empty. Insert and touch the YubiKey
-when the browser prompts, then run `fi-token login --fresh` to verify 2FA.
+when the browser prompts, then run `fi-auth login --fresh` to verify 2FA.
 
-`print` does not resolve the issuer. If a cached access token is present,
-well formed, private, and still valid for at least 60 seconds, `print`
+`--token` does not resolve the issuer. If a cached access token is present,
+well formed, private, and still valid for at least 60 seconds, `--token`
 writes it and does not open the keychain. Otherwise it tries one refresh,
 with an 8 second budget, and holds an exclusive lock on
 `.token.lock` in the cache directory so concurrent prints spend a
 rotating refresh token only once. A cache file with group or world access,
 or a cache path that is not a regular file, is refused without a refresh.
 
-`preflight` treats a host as a mesh address when it resolves to
+Internal preflight treats a host as a mesh address when it resolves to
 `100.64.0.0/10` or Tailscale's `fd7a:115c:a1e0::/48`. A mesh address is
 allowed only when a TCP probe on the URL's port succeeds within 3
 seconds; the command then warns and continues. Any other private or
@@ -422,25 +425,25 @@ address; the mesh path works only on the Fields mesh.
 
 ### Configuration
 
-Optional JSON file, default path `~/.config/fi-token/config.json`. The
+Optional JSON file, default path `~/.config/fi-auth/config.json`. The
 file may be absent. Environment variables override the file, which
 overrides the built-in defaults. Unknown fields are rejected. See
 `config.example.json`.
 
 ```json
 {
-  "issuer": "https://ai.fieldsintelligence.com/application/o/fi-token/",
-  "client_id": "fi-token",
+  "issuer": "https://ai.fieldsintelligence.com/application/o/fi-auth/",
+  "client_id": "fi-auth",
   "scope": "openid offline_access tenant_id"
 }
 ```
 
 Optional `password_change_url` sets the self-service password-change page
-used by `fi-token password`. When it is absent, an Authentik issuer derives
+used by `fi-auth password`. When it is absent, an Authentik issuer derives
 that page; other issuers need the field or `FIELDS_PASSWORD_CHANGE_URL`.
 
 Optional `mfa_register_url` sets the WebAuthn enrollment page used by
-`fi-token mfa register`. When it is absent, an Authentik issuer derives
+`fi-auth mfa register`. When it is absent, an Authentik issuer derives
 that page; other issuers need the field or `FIELDS_MFA_REGISTER_URL`.
 
 The issuer and any configured `password_change_url` or `mfa_register_url`
@@ -451,33 +454,33 @@ mocks).
 
 | Variable | Role |
 | --- | --- |
-| `FI_TOKEN_CONFIG` | Absolute path to the config file. A relative or empty value is ignored, and the XDG default path is used. |
-| `FI_TOKEN_CACHE` | When set (including to an empty string), must be an absolute path to the access-token cache file. A relative or empty value is an error for `print`, `login`, `logout`, and `preflight --cache`. There is no fallback to the XDG or home cache. |
+| `FI_AUTH_CONFIG` | Absolute path to the config file. A relative or empty value is ignored, and the XDG default path is used. |
+| `FI_AUTH_CACHE` | When set (including to an empty string), must be an absolute path to the access-token cache file. A relative or empty value is an error for `--token`, `login`, and `logout`. There is no fallback to the XDG or home cache. |
 | `FIELDS_OIDC_ISSUER` | Override the issuer URL. |
 | `FIELDS_OIDC_CLIENT_ID` | Override the client id. |
 | `FIELDS_OIDC_SCOPE` | Override the OIDC scope. |
-| `FIELDS_PASSWORD_CHANGE_URL` | Override the password-change URL used by `fi-token password`. |
-| `FIELDS_MFA_REGISTER_URL` | Override the WebAuthn enrollment URL used by `fi-token mfa register`. |
+| `FIELDS_PASSWORD_CHANGE_URL` | Override the password-change URL used by `fi-auth password`. |
+| `FIELDS_MFA_REGISTER_URL` | Override the WebAuthn enrollment URL used by `fi-auth mfa register`. |
 | `XDG_CONFIG_HOME` | Config directory root when it is an absolute path. A relative value is ignored. |
 | `XDG_CACHE_HOME` | Cache directory root when it is an absolute path. A relative value is ignored, as the XDG base directory spec says. |
-| `GOOSE_PATH_ROOT` | Honoured by `fi-token install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
+| `GOOSE_PATH_ROOT` | Honoured by `fi-auth install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
 
 
 ### Paths
 
 | Item | Location |
 | --- | --- |
-| Config file | `$XDG_CONFIG_HOME/fi-token/config.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\fi-token\config.json` on Windows (falling back to `%USERPROFILE%\.config\fi-token\config.json`), else `$HOME/.config/fi-token/config.json` |
-| Access-token cache | `$XDG_CACHE_HOME/fi-token/token.json` if `XDG_CACHE_HOME` is absolute, else `%LOCALAPPDATA%\fi-token\token.json` on Windows (falling back to `%USERPROFILE%\.cache\fi-token\token.json`), else `$HOME/.cache/fi-token/token.json`. Mode `0600` on Unix. Holds the access token, expiry, and the ID token when the issuer sent one. |
-| Keychain service | `com.fieldsintelligence.fi-token` |
+| Config file | `$XDG_CONFIG_HOME/fi-auth/config.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\fi-auth\config.json` on Windows (falling back to `%USERPROFILE%\.config\fi-auth\config.json`), else `$HOME/.config/fi-auth/config.json` |
+| Access-token cache | `$XDG_CACHE_HOME/fi-auth/token.json` if `XDG_CACHE_HOME` is absolute, else `%LOCALAPPDATA%\fi-auth\token.json` on Windows (falling back to `%USERPROFILE%\.cache\fi-auth\token.json`), else `$HOME/.cache/fi-auth/token.json`. Mode `0600` on Unix. Holds the access token, expiry, and the ID token when the issuer sent one. |
+| Keychain service | `com.fieldsintelligence.fi-auth` |
 | Keychain account | `{client_id}@{issuer}` |
 | Redirect / listen | `http://127.0.0.1:8765/callback`, listener `127.0.0.1:8765` only |
-| HTTP User-Agent | `fi-token/<version>` |
+| HTTP User-Agent | `fi-auth/<version>` |
 | Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\Block\goose\config\custom_providers\custom_fields_gateway.json` on Windows, else `$HOME/.config/goose/custom_providers/custom_fields_gateway.json`. Mode `0600` on Unix. |
-| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-token install grok`. Shared with the user's other grok-build settings. |
+| grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-auth install grok`. Shared with the user's other grok-build settings. |
 
 The cache check accepts an existing regular file and leaves its bytes and
-mode alone. `print` still refuses a group- or world-accessible file when
+mode alone. `--token` still refuses a group- or world-accessible file when
 it reads one. A symlink at the cache file is not followed; `login`
 replaces it with a regular mode `0600` file. Existing ancestors may be
 symlinks: they are resolved, and each directory on the resolved path must
@@ -507,16 +510,16 @@ Linux, macOS, and Windows:
   chunking when a refresh token exceeds Windows's 2,560-byte credential blob
   limit). Cache and ancestor checks reject Windows reparse points (symlinks
   and directory junctions), file writes replace existing targets atomically,
-  and `fi-token print` uses cross-platform OS file locking to serialize
+  and `fi-auth --token` uses cross-platform OS file locking to serialize
   concurrent refreshes.
 
 ### Install
 
 #### Prebuilt binaries
 
-Each [GitHub Release](https://github.com/fieldsintelligence/fi-token/releases)
-has archives named `fi-token-<tag>-<target>`, with `fi-token` (or
-`fi-token.exe`), `LICENSE`, and `README.md` at the archive root:
+Each [GitHub Release](https://github.com/fieldsintelligence/fi-auth/releases)
+has archives named `fi-auth-<tag>-<target>`, with `fi-auth` (or
+`fi-auth.exe`), `LICENSE`, and `README.md` at the archive root:
 
 | Platform | Target | Archive |
 | --- | --- | --- |
@@ -535,7 +538,7 @@ sha256sum --check --ignore-missing SHA256SUMS.txt   # Linux
 shasum -a 256 --check SHA256SUMS.txt                # macOS
 ```
 
-On Windows, compare `(Get-FileHash .\fi-token-v0.2.0-x86_64-pc-windows-msvc.zip).Hash`
+On Windows, compare `(Get-FileHash .\fi-auth-v0.2.0-x86_64-pc-windows-msvc.zip).Hash`
 with the matching line in `SHA256SUMS.txt`.
 
 #### cargo binstall
@@ -544,7 +547,7 @@ with the matching line in `SHA256SUMS.txt`.
 prebuilt binary from GitHub Releases, without compiling:
 
 ```sh
-cargo binstall fi-token
+cargo binstall fi-auth
 ```
 
 #### cargo install
@@ -552,7 +555,7 @@ cargo binstall fi-token
 Build from the source published on crates.io (needs Rust):
 
 ```sh
-cargo install fi-token
+cargo install fi-auth
 ```
 
 ### Release

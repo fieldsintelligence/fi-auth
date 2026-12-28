@@ -1,7 +1,7 @@
 //! Install the Fields Intelligence custom provider for Goose.
 //!
-//! `fi-token install goose` writes [`PROVIDER_FILE`] into Goose's config
-//! directory. The `fi-token` binary is already built or installed; this
+//! `fi-auth install goose` writes [`PROVIDER_FILE`] into Goose's config
+//! directory. The `fi-auth` binary is already built or installed; this
 //! module does not invoke `cargo`, `install`, or `sed`.
 //!
 //! Path resolution, JSON rewriting, preflight, and the file write are
@@ -112,7 +112,7 @@ pub fn build_provider_json(template: &str, bin: &Path) -> Result<(String, String
         .to_string();
     let command = bin
         .to_str()
-        .ok_or_else(|| "fi-token binary path is not valid UTF-8".to_string())?;
+        .ok_or_else(|| "fi-auth binary path is not valid UTF-8".to_string())?;
     let auth = value
         .get_mut("auth")
         .and_then(Value::as_object_mut)
@@ -121,6 +121,7 @@ pub fn build_provider_json(template: &str, bin: &Path) -> Result<(String, String
         return Err("provider JSON has no auth.command".into());
     }
     auth.insert("command".into(), Value::String(command.to_string()));
+    auth.insert("args".into(), serde_json::json!(["--token"]));
     let mut body = serde_json::to_string_pretty(&value)
         .map_err(|e| format!("cannot serialize provider JSON: {e}"))?;
     body.push('\n');
@@ -183,6 +184,7 @@ pub fn install_from_template(
     diag: &mut dyn Write,
     out: &mut dyn Write,
 ) -> Result<PathBuf, String> {
+    install::warn_stale_previous_binary(&env, diag);
     let goose_config = config_dir(&env)?;
     let dest = provider_destination(&goose_config);
     let bin = resolve_bin(bin_override, current_exe)?;
@@ -195,7 +197,7 @@ pub fn install_from_template(
     let _ = writeln!(out);
     let _ = writeln!(out, "Next:");
     let _ = writeln!(out, "  1. {} login", bin.display());
-    let _ = writeln!(out, "     (defaults to the fi-token client)");
+    let _ = writeln!(out, "     (defaults to the fi-auth client)");
     let _ = writeln!(
         out,
         "  2. In Goose, pick the \"Fields Intelligence\" provider and model fields-core (or fields-aux or fields-sec)."
@@ -301,12 +303,12 @@ mod tests {
 
     #[test]
     fn provider_json_sets_auth_command_including_sed_breakers() {
-        let bin = Path::new("/opt/fi token/\"weird\"|bin&x\\y/fi-token");
+        let bin = Path::new("/opt/fi token/\"weird\"|bin&x\\y/fi-auth");
         let (body, base_url) = build_provider_json(PROVIDER_TEMPLATE, bin).unwrap();
         assert_eq!(base_url, "https://ai.fieldsintelligence.com/v1");
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["auth"]["command"], bin.to_str().unwrap());
-        assert_eq!(value["auth"]["args"], serde_json::json!(["print"]));
+        assert_eq!(value["auth"]["args"], serde_json::json!(["--token"]));
         assert_eq!(value["name"], "custom_fields_gateway");
         assert_eq!(value["models"][0]["name"], "fields-core");
         assert_eq!(value["models"][0]["context_limit"], 262144);
@@ -335,9 +337,9 @@ mod tests {
     fn parse_install_args_accepts_bin() {
         assert_eq!(parse_install_args(&[]), Some(InstallArgs { bin: None }));
         assert_eq!(
-            parse_install_args(&["--bin", "/opt/fi-token"]),
+            parse_install_args(&["--bin", "/opt/fi-auth"]),
             Some(InstallArgs {
-                bin: Some("/opt/fi-token")
+                bin: Some("/opt/fi-auth")
             })
         );
         assert_eq!(
@@ -362,17 +364,17 @@ mod tests {
 
     #[test]
     fn resolve_bin_requires_absolute_paths() {
-        let exe_s = abs("usr/local/bin/fi-token");
-        let opt_s = abs("opt/fi-token");
+        let exe_s = abs("usr/local/bin/fi-auth");
+        let opt_s = abs("opt/fi-auth");
         let exe = Path::new(&exe_s);
         assert_eq!(resolve_bin(None, exe).unwrap(), exe);
         assert_eq!(
             resolve_bin(Some(Path::new(&opt_s)), exe).unwrap(),
             PathBuf::from(&opt_s)
         );
-        let rel = resolve_bin(Some(Path::new("fi-token")), exe).unwrap_err();
+        let rel = resolve_bin(Some(Path::new("fi-auth")), exe).unwrap_err();
         assert!(rel.contains("absolute"), "{rel}");
-        let rel_exe = resolve_bin(None, Path::new("target/debug/fi-token")).unwrap_err();
+        let rel_exe = resolve_bin(None, Path::new("target/debug/fi-auth")).unwrap_err();
         assert!(rel_exe.contains("absolute"), "{rel_exe}");
     }
 }

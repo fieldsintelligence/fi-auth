@@ -1,4 +1,4 @@
-use fi_token::config::*;
+use fi_auth::config::*;
 use std::path::PathBuf;
 
 fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -44,11 +44,11 @@ fn file_then_env_override() {
 }
 
 #[test]
-fn defaults_are_the_fi_token_client() {
-    assert_eq!(DEFAULT_CLIENT_ID, "fi-token");
+fn defaults_are_the_fi_auth_client() {
+    assert_eq!(DEFAULT_CLIENT_ID, "fi-auth");
     assert_eq!(
         DEFAULT_ISSUER,
-        "https://ai.fieldsintelligence.com/application/o/fi-token/"
+        "https://ai.fieldsintelligence.com/application/o/fi-auth/"
     );
     assert_eq!(DEFAULT_SCOPE, "openid offline_access tenant_id");
     let d = tempfile::tempdir().unwrap();
@@ -129,14 +129,14 @@ fn config_path_resolution() {
     );
     assert_eq!(
         default_config_path(env(&[("XDG_CONFIG_HOME", xdg_abs), ("HOME", home_abs)])),
-        Some(PathBuf::from(xdg_abs).join("fi-token").join("config.json"))
+        Some(PathBuf::from(xdg_abs).join("fi-auth").join("config.json"))
     );
     assert_eq!(
         default_config_path(env(&[("HOME", home_abs)])),
         Some(
             PathBuf::from(home_abs)
                 .join(".config")
-                .join("fi-token")
+                .join("fi-auth")
                 .join("config.json")
         )
     );
@@ -149,7 +149,7 @@ fn config_path_resolution() {
             ])),
             Some(
                 PathBuf::from(r"C:\Users\alice\AppData\Roaming")
-                    .join("fi-token")
+                    .join("fi-auth")
                     .join("config.json")
             )
         );
@@ -158,7 +158,7 @@ fn config_path_resolution() {
             Some(
                 PathBuf::from(r"C:\Users\alice")
                     .join(".config")
-                    .join("fi-token")
+                    .join("fi-auth")
                     .join("config.json")
             )
         );

@@ -99,8 +99,8 @@ fn uses_command_auth_not_a_static_key() {
     assert!(p.get("headers").is_none());
     assert_ne!(p["requires_auth"], false);
     let auth = &p["auth"];
-    assert_eq!(auth["command"], "fi-token");
-    assert_eq!(auth["args"], serde_json::json!(["print"]));
+    assert_eq!(auth["command"], "fi-auth");
+    assert_eq!(auth["args"], serde_json::json!(["--token"]));
     assert!(auth.get("cwd").is_none());
 }
 
@@ -110,17 +110,17 @@ fn refresh_interval_never_outlives_the_print_margin() {
     let interval = auth["refresh_interval"].as_u64().unwrap();
     // 0 would mean "cache forever until a 401"; not wanted.
     assert!(interval > 0);
-    // print only hands out tokens with > EXPIRY_MARGIN_SECS left, so Goose
+    // --token only hands out tokens with > EXPIRY_MARGIN_SECS left, so Goose
     // caching for at most that long never sends an expired token.
-    assert!(interval <= fi_token::EXPIRY_MARGIN_SECS);
+    assert!(interval <= fi_auth::EXPIRY_MARGIN_SECS);
 }
 
 #[test]
 fn goose_timeout_leaves_room_for_a_refresh() {
-    // print gives up on a refresh after REFRESH_BUDGET; Goose must not kill
+    // --token gives up on a refresh after REFRESH_BUDGET; Goose must not kill
     // it first (a kill mid-rotation could lose the new refresh token).
     let timeout = provider()["auth"]["timeout_seconds"].as_u64().unwrap();
-    let budget = fi_token::print::REFRESH_BUDGET.as_secs();
+    let budget = fi_auth::print::REFRESH_BUDGET.as_secs();
     assert!(
         timeout >= budget + 5,
         "timeout {timeout}s vs budget {budget}s"

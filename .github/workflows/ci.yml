@@ -1,4 +1,4 @@
-# Lean CI for fi-token. One path-unfiltered workflow so the required
+# Lean CI for fi-auth. One path-unfiltered workflow so the required
 # check named `ci` reports on every pull request and every push to main,
 # including docs-only ones.
 name: ci
@@ -79,7 +79,7 @@ jobs:
           cache: true
           cache-workspaces: |
             . -> target
-          cache-shared-key: fi-token
+          cache-shared-key: fi-auth
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check install.sh
@@ -102,13 +102,13 @@ jobs:
           # GitHub runners sometimes have no XDG_RUNTIME_DIR. gnome-keyring and
           # the session bus both need a 0700 directory there.
           if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "$XDG_RUNTIME_DIR" ]; then
-            export XDG_RUNTIME_DIR="${RUNNER_TEMP:-/tmp}/fi-token-runtime"
+            export XDG_RUNTIME_DIR="${RUNNER_TEMP:-/tmp}/fi-auth-runtime"
             mkdir -p "$XDG_RUNTIME_DIR"
             chmod 700 "$XDG_RUNTIME_DIR"
           fi
           # A set DISPLAY lets gcr-prompter wait on a GUI. This runner has none.
           unset DISPLAY
-          log="${RUNNER_TEMP:-/tmp}/fi-token-test.log"
+          log="${RUNNER_TEMP:-/tmp}/fi-auth-test.log"
           dbus-run-session -- bash -s <<'SESSION' 2>&1 | tee "$log"
           set -euo pipefail
           # gnome-keyring 46: an empty password *line* creates and unlocks the
@@ -149,7 +149,7 @@ jobs:
           export FIELDS_REAL_KEYRING=1
           cargo test --locked -- --nocapture
           SESSION
-          if ! grep -F "fi-token: real keyring round-trip stored, read, and deleted" "$log"; then
+          if ! grep -F "fi-auth: real keyring round-trip stored, read, and deleted" "$log"; then
             echo "real keyring test did not run; Secret Service was down or the test skipped" >&2
             exit 1
           fi
@@ -173,7 +173,7 @@ jobs:
           cache: true
           cache-workspaces: |
             . -> target
-          cache-shared-key: fi-token-windows
+          cache-shared-key: fi-auth-windows
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check install.ps1
@@ -201,12 +201,12 @@ jobs:
         env:
           FIELDS_REAL_KEYRING: "1"
         run: |
-          $log = Join-Path $env:RUNNER_TEMP "fi-token-windows-test.log"
+          $log = Join-Path $env:RUNNER_TEMP "fi-auth-windows-test.log"
           cargo test --locked -- --nocapture 2>&1 | Tee-Object -FilePath $log
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-          if (-not (Select-String -Path $log -SimpleMatch -Quiet "fi-token: real keyring round-trip stored, read, and deleted")) {
+          if (-not (Select-String -Path $log -SimpleMatch -Quiet "fi-auth: real keyring round-trip stored, read, and deleted")) {
             Write-Error "real keyring test did not run on Windows"
             exit 1
           }

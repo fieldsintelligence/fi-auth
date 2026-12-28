@@ -292,16 +292,16 @@ fn build_matrix_covers_six_targets() {
     );
 }
 
-/// PASS: archives are named `fi-token-${TAG}-<target>` (.tar.gz, .zip on
+/// PASS: archives are named `fi-auth-${TAG}-<target>` (.tar.gz, .zip on
 /// Windows) and hold the binary, LICENSE, and README.md at the root.
 #[test]
 fn archives_use_the_release_names_and_root_layout() {
     let wf = release();
-    assert!(wf.contains("name=\"fi-token-${TAG}-${TARGET}\""));
+    assert!(wf.contains("name=\"fi-auth-${TAG}-${TARGET}\""));
     assert!(wf.contains("\"out/$name.tar.gz\""));
     assert!(wf.contains("\"out/$name.zip\""));
-    assert!(wf.contains("tar -C stage -czf \"out/$name.tar.gz\" fi-token LICENSE README.md"));
-    assert!(wf.contains("7z a -tzip \"../out/$name.zip\" fi-token.exe LICENSE README.md"));
+    assert!(wf.contains("tar -C stage -czf \"out/$name.tar.gz\" fi-auth LICENSE README.md"));
+    assert!(wf.contains("7z a -tzip \"../out/$name.zip\" fi-auth.exe LICENSE README.md"));
 }
 
 /// PASS: publish-release writes SHA256SUMS.txt and attaches assets with
@@ -311,7 +311,7 @@ fn publish_release_uploads_archives_and_checksums_with_gh() {
     let wf = release();
     let js = jobs(&wf);
     let publish = job(&js, "publish-release").join("\n");
-    assert!(publish.contains("sha256sum fi-token-\"$TAG\"-* > SHA256SUMS.txt"));
+    assert!(publish.contains("sha256sum fi-auth-\"$TAG\"-* > SHA256SUMS.txt"));
     assert!(publish.contains("gh release view \"$TAG\""));
     assert!(publish.contains("gh release upload \"$TAG\""));
     assert!(publish.contains("--clobber"));
@@ -320,7 +320,7 @@ fn publish_release_uploads_archives_and_checksums_with_gh() {
     assert!(publish.contains("SHA256SUMS.txt"));
     for t in TARGETS {
         assert!(
-            publish.contains(&format!("fi-token-${{TAG}}-{t}")),
+            publish.contains(&format!("fi-auth-${{TAG}}-{t}")),
             "PASS needs publish-release to expect the {t} archive"
         );
     }
@@ -356,7 +356,7 @@ fn binstall_metadata_matches_the_release_archives() {
         );
     }
     assert!(
-        toml.contains("repository = \"https://github.com/fieldsintelligence/fi-token\""),
+        toml.contains("repository = \"https://github.com/fieldsintelligence/fi-auth\""),
         "PASS needs repository to point at the GitHub releases"
     );
     assert!(
@@ -489,9 +489,9 @@ fn readme_documents_binary_install() {
     let readme = read("README.md");
     for needle in [
         "SHA256SUMS.txt",
-        "cargo binstall fi-token",
-        "cargo install fi-token",
-        "fi-token-<tag>-<target>",
+        "cargo binstall fi-auth",
+        "cargo install fi-auth",
+        "fi-auth-<tag>-<target>",
     ] {
         assert!(
             readme.contains(needle),

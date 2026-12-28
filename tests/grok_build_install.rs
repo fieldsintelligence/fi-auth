@@ -3,11 +3,11 @@
 //! Fakes only: no DNS, no TCP, no real personal data.
 #![cfg(unix)]
 
-use fi_token::grok_build::{
+use fi_auth::grok_build::{
     config_path, install, merge_config, parse_install_args, AUTH_PROVIDER, AUX_MODEL_ID,
     AUX_MODEL_NAME, BASE_URL, CONTEXT_WINDOW, MODEL_ID, MODEL_NAME, SEC_MODEL_ID, SEC_MODEL_NAME,
 };
-use fi_token::preflight::{Connector, Resolver};
+use fi_auth::preflight::{Connector, Resolver};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 #[cfg(unix)]
@@ -20,9 +20,9 @@ use toml_edit::DocumentMut;
 const PUBLIC: &str = "209.97.151.153";
 const PRIVATE: &str = "192.168.1.1";
 #[cfg(windows)]
-const BIN: &str = r"C:\Program Files\fi-token\fi-token.exe";
+const BIN: &str = r"C:\Program Files\fi-auth\fi-auth.exe";
 #[cfg(not(windows))]
-const BIN: &str = "/opt/fi-token/bin/fi-token";
+const BIN: &str = "/opt/fi-auth/bin/fi-auth";
 
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     let map: HashMap<String, String> = pairs
@@ -104,7 +104,7 @@ fn assert_fields_tables(doc: &DocumentMut, command: &str) {
     );
     let args = doc["auth_provider"]["fields"]["args"].as_array().unwrap();
     assert_eq!(args.len(), 1);
-    assert_eq!(args.get(0).and_then(|v| v.as_str()), Some("print"));
+    assert_eq!(args.get(0).and_then(|v| v.as_str()), Some("--token"));
     assert_eq!(
         doc["model"]["fields-core"]["model"].as_str(),
         Some(MODEL_ID)
@@ -207,7 +207,7 @@ fn bin_override_is_written_into_auth_provider_command() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let override_bin = Path::new("/custom/path/fi-token");
+    let override_bin = Path::new("/custom/path/fi-auth");
     let (dest, _) = install_ok(&home, Some(override_bin), false);
     let doc = parse_written(&dest);
     assert_fields_tables(&doc, override_bin.to_str().unwrap());
@@ -393,7 +393,7 @@ fn relative_bin_and_missing_or_relative_home_fail_cleanly() {
     let mut out = Vec::new();
     let rel = install(
         home_env(&home),
-        Some(Path::new("relative/fi-token")),
+        Some(Path::new("relative/fi-auth")),
         Path::new(BIN),
         false,
         &resolver,
@@ -439,7 +439,7 @@ fn merge_config_is_available_for_invalid_toml() {
 }
 
 fn bin_cmd(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-token"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-auth"));
     cmd.args(args).env_clear();
     cmd
 }
@@ -453,7 +453,7 @@ fn cli_grok_install_flags_are_documented() {
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(usage.contains("--set-default"), "{usage}");
     assert!(
-        usage.contains("usage: fi-token [print|login|logout|password|mfa|preflight|install|help]"),
+        usage.contains("usage: fi-auth [--token] [login|logout|password|mfa|install|help]"),
         "{usage}"
     );
     assert!(!usage.contains("grok-build"), "{usage}");
@@ -464,16 +464,16 @@ fn cli_invalid_grok_flags_exit_2() {
     for args in [
         vec!["install", "grok", "--bin"],
         vec!["install", "grok", "--unknown"],
-        vec!["install", "grok", "--bin", "/abs/fi-token", "extra"],
-        vec!["install", "grok", "-b", "/abs/fi-token"],
+        vec!["install", "grok", "--bin", "/abs/fi-auth", "extra"],
+        vec!["install", "grok", "-b", "/abs/fi-auth"],
         vec!["install", "grok", "--set-default", "--set-default"],
         vec![
             "install",
             "grok",
             "--bin",
-            "/a/fi-token",
+            "/a/fi-auth",
             "--bin",
-            "/b/fi-token",
+            "/b/fi-auth",
         ],
         vec!["install", "grok", "--bin", ""],
         vec!["grok-build"],
@@ -486,7 +486,7 @@ fn cli_invalid_grok_flags_exit_2() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
-        assert!(err.contains("usage: fi-token"), "{args:?}: {err}");
+        assert!(err.contains("usage: fi-auth"), "{args:?}: {err}");
     }
 }
 
@@ -495,7 +495,7 @@ fn cli_old_grok_install_points_to_install_grok() {
     for args in [
         vec!["grok"],
         vec!["grok", "install"],
-        vec!["grok", "install", "--bin", "/abs/fi-token"],
+        vec!["grok", "install", "--bin", "/abs/fi-auth"],
         vec!["grok", "uninstall"],
     ] {
         let out = bin_cmd(&args).output().unwrap();
@@ -503,7 +503,7 @@ fn cli_old_grok_install_points_to_install_grok() {
         assert!(out.stdout.is_empty(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
         assert!(
-            err.contains("use 'fi-token install grok' instead"),
+            err.contains("use 'fi-auth install grok' instead"),
             "{args:?}: {err}"
         );
     }
@@ -514,18 +514,18 @@ fn cli_flag_order_is_accepted() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         vec!["install", "grok"],
-        vec!["install", "grok", "--bin", "/abs/fi-token"],
+        vec!["install", "grok", "--bin", "/abs/fi-auth"],
         vec!["install", "grok", "--set-default"],
-        vec!["install", "grok", "--bin", "/abs/fi-token", "--set-default"],
-        vec!["install", "grok", "--set-default", "--bin", "/abs/fi-token"],
+        vec!["install", "grok", "--bin", "/abs/fi-auth", "--set-default"],
+        vec!["install", "grok", "--set-default", "--bin", "/abs/fi-auth"],
     ] {
         let out = bin_cmd(&args)
             .env("HOME", dir.path())
             .env(
                 "FIELDS_OIDC_ISSUER",
-                "https://192.168.1.1/application/o/fi-token/",
+                "https://192.168.1.1/application/o/fi-auth/",
             )
-            .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+            .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
             .output()
             .unwrap();
         assert_ne!(out.status.code(), Some(2), "{args:?}");
@@ -539,7 +539,7 @@ fn cli_flag_order_is_accepted() {
 #[test]
 fn cli_relative_bin_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin_cmd(&["install", "grok", "--bin", "relative/fi-token"])
+    let out = bin_cmd(&["install", "grok", "--bin", "relative/fi-auth"])
         .env("HOME", dir.path())
         .output()
         .unwrap();
@@ -557,9 +557,9 @@ fn cli_preflight_failure_does_not_write() {
         .env("HOME", dir.path())
         .env(
             "FIELDS_OIDC_ISSUER",
-            "https://192.168.1.1/application/o/fi-token/",
+            "https://192.168.1.1/application/o/fi-auth/",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-token-test")
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -589,4 +589,38 @@ fn cli_missing_or_relative_home_fails_clearly() {
 fn parse_install_args_from_lib() {
     assert!(parse_install_args(&["--set-default", "--bin", "/x"]).is_some());
     assert!(parse_install_args(&["--bin"]).is_none());
+}
+
+#[test]
+fn install_grok_configures_token_flag_and_warns_on_stale_fi_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let stale_dir = dir.path().join("stale-bin");
+    std::fs::create_dir_all(&stale_dir).unwrap();
+    std::fs::write(stale_dir.join("fi-token"), b"stale").unwrap();
+    let resolver = FixedResolver::new(PUBLIC);
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let dest = install(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            ("PATH", stale_dir.to_str().unwrap()),
+        ]),
+        None,
+        Path::new(BIN),
+        false,
+        &resolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap();
+    let diag = String::from_utf8(diag).unwrap();
+    assert!(
+        diag.contains("stale") && diag.contains("fi-token"),
+        "expected a stale fi-token warning, got {diag:?}"
+    );
+    let doc = parse_written(&dest);
+    assert_fields_tables(&doc, BIN);
 }

@@ -1,4 +1,4 @@
-use fi_token::pkce::*;
+use fi_auth::pkce::*;
 
 // RFC 7636 Appendix B.
 const RFC_OCTETS: [u8; 32] = [

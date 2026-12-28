@@ -1,5 +1,5 @@
 {
-  "issuer": "https://ai.fieldsintelligence.com/application/o/fi-token/",
-  "client_id": "fi-token",
+  "issuer": "https://ai.fieldsintelligence.com/application/o/fi-auth/",
+  "client_id": "fi-auth",
   "scope": "openid offline_access tenant_id"
 }

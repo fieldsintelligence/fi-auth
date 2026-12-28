@@ -4,16 +4,15 @@
 mod common;
 
 use common::{browse, discovery_doc, BrowserRun, MockServer, Recorded};
-use fi_token::cache::{check_cache_path, resolved_ancestor_allowed};
-use fi_token::callback::Limits;
-use fi_token::config::OidcConfig;
-use fi_token::login::{login_command, run_login, BrowserOpener};
-use fi_token::store::MemoryStore;
+use fi_auth::cache::{check_cache_path, resolved_ancestor_allowed};
+use fi_auth::callback::Limits;
+use fi_auth::config::OidcConfig;
+use fi_auth::login::{login_command, run_login, BrowserOpener};
+use fi_auth::store::MemoryStore;
 use std::fs::Permissions;
 use std::net::TcpListener;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -150,21 +149,8 @@ fn assert_nothing_issued(run: &Ran) {
     assert!(!run.stderr.contains("synthetic-code"), "{}", run.stderr);
 }
 
-fn preflight(cache: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_fi-token"))
-        .args(["preflight", "--cache"])
-        .env_clear()
-        .env("FI_TOKEN_CACHE", cache)
-        .output()
-        .unwrap()
-}
-
-fn stderr_of(out: &std::process::Output) -> String {
-    String::from_utf8(out.stderr.clone()).unwrap()
-}
-
 fn assert_refused_naming(err: &str, cache: &Path, offending: &Path) {
-    assert!(err.starts_with("fi-token: cache path "), "{err}");
+    assert!(err.starts_with("fi-auth: cache path "), "{err}");
     assert!(err.contains(&cache.display().to_string()), "{err}");
     assert!(
         err.contains(&format!(
@@ -189,13 +175,13 @@ fn atomic_home(base: &Path) -> PathBuf {
     mkdir(&base.join("var/home"), 0o755);
     mkdir(&base.join("var/home/u"), 0o755);
     std::os::unix::fs::symlink(base.join("var/home"), base.join("home")).unwrap();
-    base.join("home/u/.cache/fi-token/token.json")
+    base.join("home/u/.cache/fi-auth/token.json")
 }
 
 fn assert_created_private(base: &Path) {
     let user = base.join("var/home/u");
     let cache_dir = user.join(".cache");
-    let final_dir = cache_dir.join("fi-token");
+    let final_dir = cache_dir.join("fi-auth");
     assert_eq!(
         mode_of(&user),
         0o755,
@@ -267,26 +253,18 @@ fn symlinked_home_ancestor_is_accepted_by_login_and_preflight() {
     assert_created_private(login_base.path());
     let resolved = login_base
         .path()
-        .join("var/home/u/.cache/fi-token/token.json");
+        .join("var/home/u/.cache/fi-auth/token.json");
     assert_eq!(
         std::fs::metadata(&login_cache).unwrap().ino(),
         std::fs::metadata(&resolved).unwrap().ino()
     );
 
-    let preflight_base = tempfile::tempdir().unwrap();
-    let cache = atomic_home(preflight_base.path());
-    let out = preflight(&cache);
-    let err = stderr_of(&out);
-    assert!(
-        out.status.success(),
-        "preflight exit {:?}\n{err}",
-        out.status.code()
-    );
-    assert!(out.stdout.is_empty());
-    assert!(err.is_empty(), "{err}");
-    assert_created_private(preflight_base.path());
-    assert!(!cache.exists(), "preflight wrote a token file");
-    let final_dir = preflight_base.path().join("var/home/u/.cache/fi-token");
+    let check_base = tempfile::tempdir().unwrap();
+    let cache = atomic_home(check_base.path());
+    check_cache_path(&cache).unwrap();
+    assert_created_private(check_base.path());
+    assert!(!cache.exists(), "cache check wrote a token file");
+    let final_dir = check_base.path().join("var/home/u/.cache/fi-auth");
     let names: Vec<_> = std::fs::read_dir(&final_dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -301,7 +279,7 @@ fn symlinked_ancestor_with_group_writable_target_is_refused() {
     let real = base.path().join("var/home");
     mkdir(&real, 0o775);
     std::os::unix::fs::symlink(&real, base.path().join("home")).unwrap();
-    let cache = base.path().join("home/u/.cache/fi-token/token.json");
+    let cache = base.path().join("home/u/.cache/fi-auth/token.json");
     let offending = std::fs::canonicalize(&real).unwrap();
 
     let run = login_refused(&cache);
@@ -314,10 +292,7 @@ fn symlinked_ancestor_with_group_writable_target_is_refused() {
     );
     assert!(!real.join("u").exists());
 
-    let out = preflight(&cache);
-    let err = stderr_of(&out);
-    assert_eq!(out.status.code(), Some(5), "{err}");
-    assert!(out.stdout.is_empty());
+    let err = check_cache_path(&cache).unwrap_err();
     assert_refused_naming(&err, &cache, &offending);
     assert_eq!(mode_of(&real), 0o775);
     assert!(!real.join("u").exists());
@@ -347,9 +322,7 @@ fn symlink_at_the_final_cache_directory_is_refused() {
     assert_eq!(mode_of(&real), 0o755, "chmod followed the final symlink");
     assert!(!real.join("token.json").exists());
 
-    let out = preflight(&cache);
-    let err = stderr_of(&out);
-    assert_eq!(out.status.code(), Some(5), "{err}");
+    let err = check_cache_path(&cache).unwrap_err();
     assert!(err.contains("symlink"), "{err}");
     assert!(err.contains(&link.display().to_string()), "{err}");
     assert_eq!(mode_of(&real), 0o755);
@@ -362,14 +335,14 @@ fn root_owned_sticky_ancestor_is_accepted() {
     let meta = match std::fs::symlink_metadata("/tmp") {
         Ok(meta) => meta,
         Err(err) => {
-            println!("fi-token: skipping root-owned sticky ancestor test; /tmp: {err}");
+            println!("fi-auth: skipping root-owned sticky ancestor test; /tmp: {err}");
             return;
         }
     };
     let mode = meta.mode() & 0o7777;
     if meta.uid() != 0 || mode != 0o1777 {
         println!(
-            "fi-token: skipping root-owned sticky ancestor test; /tmp is uid {} mode {mode:04o}, not root-owned 1777",
+            "fi-auth: skipping root-owned sticky ancestor test; /tmp is uid {} mode {mode:04o}, not root-owned 1777",
             meta.uid()
         );
         return;
@@ -381,20 +354,13 @@ fn root_owned_sticky_ancestor_is_accepted() {
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join("fi-token").join("token.json");
+    let cache = dir.path().join("fi-auth").join("token.json");
     check_cache_path(&cache).unwrap();
     let parent = cache.parent().unwrap();
     assert!(is_real_dir(parent));
     assert_eq!(mode_of(parent), 0o700);
 
-    let out = preflight(&dir.path().join("preflight-only").join("token.json"));
-    let err = stderr_of(&out);
-    assert!(
-        out.status.success(),
-        "preflight exit {:?}\n{err}",
-        out.status.code()
-    );
-    assert!(err.is_empty(), "{err}");
+    check_cache_path(&dir.path().join("check-only").join("token.json")).unwrap();
 }
 
 #[test]
@@ -418,10 +384,7 @@ fn world_writable_ancestor_without_sticky_bit_is_refused() {
         "created a directory under the world-writable ancestor"
     );
 
-    let out = preflight(&cache);
-    let err = stderr_of(&out);
-    assert_eq!(out.status.code(), Some(5), "{err}");
-    assert!(out.stdout.is_empty());
+    let err = check_cache_path(&cache).unwrap_err();
     assert_refused_naming(&err, &cache, &loose);
     assert_eq!(mode_of(&loose), 0o777);
     assert!(!loose.join("nested").exists());

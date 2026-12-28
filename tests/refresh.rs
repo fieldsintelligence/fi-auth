@@ -5,11 +5,11 @@
 mod common;
 
 use common::{discovery_doc, MockServer};
-use fi_token::cache::{CachedToken, PrintError};
-use fi_token::config::OidcConfig;
-use fi_token::oidc::{http_client, refresh_grant, RefreshError};
-use fi_token::print::{run_print, REFRESH_BUDGET};
-use fi_token::store::{MemoryStore, SecretStore};
+use fi_auth::cache::{CachedToken, PrintError};
+use fi_auth::config::OidcConfig;
+use fi_auth::oidc::{http_client, refresh_grant, RefreshError};
+use fi_auth::print::{run_print, REFRESH_BUDGET};
+use fi_auth::store::{MemoryStore, SecretStore};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -24,7 +24,7 @@ const NEW_AT: &str = "synthetic-new-access-token";
 const OLD_RT: &str = "synthetic-old-refresh-token";
 const NEW_RT: &str = "synthetic-new-refresh-token";
 const CLIENT_ID: &str = "synthetic-client";
-const ISSUER_PATH: &str = "/application/o/fi-token/";
+const ISSUER_PATH: &str = "/application/o/fi-auth/";
 
 fn cfg(base: &str) -> OidcConfig {
     OidcConfig {
@@ -376,8 +376,8 @@ fn concurrent_prints_refresh_once() {
 fn refresh_grant_sends_only_refresh_token_and_client_id() {
     let server = idp(200, refreshed(true));
     // Spend the discovery slot so the next request is the token call.
-    let _ = fi_token::oidc::fetch_discovery(&http_client().unwrap(), &cfg(&server.base).issuer)
-        .unwrap();
+    let _ =
+        fi_auth::oidc::fetch_discovery(&http_client().unwrap(), &cfg(&server.base).issuer).unwrap();
     let endpoint: url::Url = format!("{}/application/o/token/", server.base)
         .parse()
         .unwrap();

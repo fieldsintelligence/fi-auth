@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $InstallPs1 = Join-Path $Root 'install.ps1'
-$WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ('fi-token-install-tests-' + [guid]::NewGuid().ToString('N'))
+$WorkDir = Join-Path ([System.IO.Path]::GetTempPath()) ('fi-auth-install-tests-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $WorkDir | Out-Null
 
 $script:Server = $null
@@ -18,7 +18,7 @@ $script:DownloadBase = $null
 $script:LatestUrl = $null
 $PinTag = 'v0.3.0'
 $WindowsTarget = 'x86_64-pc-windows-msvc'
-$ArchiveName = "fi-token-$PinTag-$WindowsTarget.zip"
+$ArchiveName = "fi-auth-$PinTag-$WindowsTarget.zip"
 $PwshPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 
 function Stop-TestServer {
@@ -76,14 +76,14 @@ function Assert-NotContains {
     }
 }
 
-function Clear-FiTokenTestEnv {
+function Clear-FiAuthTestEnv {
     foreach ($name in @(
-            'FI_TOKEN_VERSION',
-            'FI_TOKEN_INSTALL_DIR',
-            'FI_TOKEN_ARCH',
-            'FI_TOKEN_DOWNLOAD_BASE',
-            'FI_TOKEN_LATEST_URL',
-            'FI_TOKEN_INSTALL_LIB'
+            'FI_AUTH_VERSION',
+            'FI_AUTH_INSTALL_DIR',
+            'FI_AUTH_ARCH',
+            'FI_AUTH_DOWNLOAD_BASE',
+            'FI_AUTH_LATEST_URL',
+            'FI_AUTH_INSTALL_LIB'
         )) {
         if (Test-Path -LiteralPath "Env:$name") {
             Remove-Item -LiteralPath "Env:$name"
@@ -100,12 +100,12 @@ function Invoke-Lib {
     )
     $prev = @{}
     foreach ($name in @(
-            'FI_TOKEN_VERSION',
-            'FI_TOKEN_INSTALL_DIR',
-            'FI_TOKEN_ARCH',
-            'FI_TOKEN_DOWNLOAD_BASE',
-            'FI_TOKEN_LATEST_URL',
-            'FI_TOKEN_INSTALL_LIB',
+            'FI_AUTH_VERSION',
+            'FI_AUTH_INSTALL_DIR',
+            'FI_AUTH_ARCH',
+            'FI_AUTH_DOWNLOAD_BASE',
+            'FI_AUTH_LATEST_URL',
+            'FI_AUTH_INSTALL_LIB',
             'LOCALAPPDATA'
         )) {
         if (Test-Path -LiteralPath "Env:$name") {
@@ -115,8 +115,8 @@ function Invoke-Lib {
         }
     }
     try {
-        Clear-FiTokenTestEnv
-        $env:FI_TOKEN_INSTALL_LIB = '1'
+        Clear-FiAuthTestEnv
+        $env:FI_AUTH_INSTALL_LIB = '1'
         if ($null -ne $EnvVars) {
             foreach ($key in $EnvVars.Keys) {
                 Set-Item -LiteralPath "Env:$key" -Value ([string]$EnvVars[$key])
@@ -127,7 +127,7 @@ function Invoke-Lib {
         $lines = @(
             'Set-StrictMode -Version Latest'
             '$ErrorActionPreference = ''Stop'''
-            "`$env:FI_TOKEN_INSTALL_LIB = '1'"
+            "`$env:FI_AUTH_INSTALL_LIB = '1'"
         )
         if ($null -ne $EnvVars) {
             foreach ($key in $EnvVars.Keys) {
@@ -172,12 +172,12 @@ function Invoke-Installer {
     param([hashtable]$EnvVars)
     $prev = @{}
     $names = @(
-        'FI_TOKEN_VERSION',
-        'FI_TOKEN_INSTALL_DIR',
-        'FI_TOKEN_ARCH',
-        'FI_TOKEN_DOWNLOAD_BASE',
-        'FI_TOKEN_LATEST_URL',
-        'FI_TOKEN_INSTALL_LIB',
+        'FI_AUTH_VERSION',
+        'FI_AUTH_INSTALL_DIR',
+        'FI_AUTH_ARCH',
+        'FI_AUTH_DOWNLOAD_BASE',
+        'FI_AUTH_LATEST_URL',
+        'FI_AUTH_INSTALL_LIB',
         'PATH',
         'LOCALAPPDATA'
     )
@@ -189,7 +189,7 @@ function Invoke-Installer {
         }
     }
     try {
-        Clear-FiTokenTestEnv
+        Clear-FiAuthTestEnv
         if ($null -ne $EnvVars) {
             foreach ($key in $EnvVars.Keys) {
                 if ($null -eq $EnvVars[$key]) {
@@ -349,13 +349,13 @@ function New-StubArchive {
         Remove-Item -LiteralPath $stage -Recurse -Force
     }
     New-Item -ItemType Directory -Path $stage | Out-Null
-    Set-Content -LiteralPath (Join-Path $stage 'fi-token.exe') -Value "fi-token-stub $Marker" -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $stage 'fi-auth.exe') -Value "fi-auth-stub $Marker" -Encoding ascii
     Set-Content -LiteralPath (Join-Path $stage 'LICENSE') -Value 'license' -Encoding ascii
     Set-Content -LiteralPath (Join-Path $stage 'README.md') -Value 'readme' -Encoding ascii
     if (-not (Test-Path -LiteralPath $DestDir)) {
         New-Item -ItemType Directory -Path $DestDir | Out-Null
     }
-    $archive = Join-Path $DestDir "fi-token-$Tag-$Target.zip"
+    $archive = Join-Path $DestDir "fi-auth-$Tag-$Target.zip"
     if (Test-Path -LiteralPath $archive) {
         Remove-Item -LiteralPath $archive -Force
     }
@@ -365,7 +365,7 @@ function New-StubArchive {
 function Write-Sums {
     param([Parameter(Mandatory = $true)][string]$Dir)
     $lines = @()
-    Get-ChildItem -LiteralPath $Dir -Filter 'fi-token-*.zip' | ForEach-Object {
+    Get-ChildItem -LiteralPath $Dir -Filter 'fi-auth-*.zip' | ForEach-Object {
         $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
         $lines += "$hash  $($_.Name)"
     }
@@ -400,34 +400,34 @@ function Test-ScriptHeader {
     Assert-Contains $text 'Set-StrictMode -Version Latest' 'strict mode'
     Assert-Contains $text '$ErrorActionPreference = ''Stop''' 'stop on errors'
     Assert-Contains $text '[Net.SecurityProtocolType]::Tls12' 'TLS 1.2+'
-    Assert-Contains $text 'FI_TOKEN_INSTALL_LIB' 'library seam'
+    Assert-Contains $text 'FI_AUTH_INSTALL_LIB' 'library seam'
     Assert-Contains $text 'x86_64-pc-windows-msvc' 'windows target'
-    Assert-Contains $text 'Programs\fi-token\bin' 'default install directory'
+    Assert-Contains $text 'Programs\fi-auth\bin' 'default install directory'
     Pass-Test 'install.ps1 parses with StrictMode, Stop, and TLS 1.2'
 }
 
 # ---------------------------------------------------------------- mapping
 
 function Test-ArchMapping {
-    $r = Invoke-Lib -Command 'Get-FiTokenTarget ''x86_64'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTarget ''x86_64'''
     Assert-Eq $r.ExitCode 0 'x86_64 exit'
     Assert-Eq $r.StdOut $WindowsTarget 'x86_64 maps to windows msvc'
-    $r = Invoke-Lib -Command 'Get-FiTokenTarget ''AMD64'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTarget ''AMD64'''
     Assert-Eq $r.ExitCode 0 'AMD64 exit'
     Assert-Eq $r.StdOut $WindowsTarget 'AMD64 maps to windows msvc'
-    $r = Invoke-Lib -Command 'Get-FiTokenTarget ''amd64'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTarget ''amd64'''
     Assert-Eq $r.ExitCode 0 'amd64 exit'
     Assert-Eq $r.StdOut $WindowsTarget 'amd64 maps to windows msvc'
     Pass-Test 'architecture mapping for the supported Windows target'
 }
 
 function Test-UnsupportedArch {
-    $r = Invoke-Lib -Command 'Get-FiTokenTarget ''ARM64'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTarget ''ARM64'''
     if ($r.ExitCode -eq 0) {
         Fail-Test 'unsupported ARM64 should fail'
     }
     Assert-Contains $r.Combined 'unsupported architecture' 'unsupported ARM64 message'
-    $r = Invoke-Lib -Command 'Get-FiTokenTarget ''i686'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTarget ''i686'''
     if ($r.ExitCode -eq 0) {
         Fail-Test 'unsupported i686 should fail'
     }
@@ -436,17 +436,17 @@ function Test-UnsupportedArch {
     Setup-ReleaseTree
     $installDir = Join-Path $WorkDir 'unsupported-install'
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_ARCH          = 'ARM64'
-        FI_TOKEN_VERSION       = $PinTag
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
+        FI_AUTH_ARCH          = 'ARM64'
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
         PATH                   = '/usr/bin:/bin'
     }
     if ($r.ExitCode -eq 0) {
         Fail-Test 'installer should exit non-zero on unsupported architecture'
     }
     Assert-Contains $r.Combined 'unsupported architecture' 'installer unsupported arch message'
-    if (Test-Path -LiteralPath (Join-Path $installDir 'fi-token.exe')) {
+    if (Test-Path -LiteralPath (Join-Path $installDir 'fi-auth.exe')) {
         Fail-Test 'unsupported architecture must not install a binary'
     }
     Pass-Test 'unsupported architecture fails closed'
@@ -455,19 +455,19 @@ function Test-UnsupportedArch {
 # ---------------------------------------------------------------- version
 
 function Test-ParseReleaseTag {
-    $r = Invoke-Lib -Command 'Get-FiTokenTagFromUrl ''https://github.com/fieldsintelligence/fi-token/releases/tag/v0.3.0'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTagFromUrl ''https://github.com/fieldsintelligence/fi-auth/releases/tag/v0.3.0'''
     Assert-Eq $r.ExitCode 0 'plain tag URL exit'
     Assert-Eq $r.StdOut 'v0.3.0' 'plain tag URL'
-    $r = Invoke-Lib -Command 'Get-FiTokenTagFromUrl ''https://github.com/fieldsintelligence/fi-token/releases/tag/v0.3.0/'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTagFromUrl ''https://github.com/fieldsintelligence/fi-auth/releases/tag/v0.3.0/'''
     Assert-Eq $r.StdOut 'v0.3.0' 'trailing slash'
-    $r = Invoke-Lib -Command 'Get-FiTokenTagFromUrl ''https://github.com/fieldsintelligence/fi-token/releases/tag/v1.2.3-rc.1'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTagFromUrl ''https://github.com/fieldsintelligence/fi-auth/releases/tag/v1.2.3-rc.1'''
     Assert-Eq $r.StdOut 'v1.2.3-rc.1' 'pre-release tag'
-    $r = Invoke-Lib -Command 'Get-FiTokenTagFromUrl ''https://github.com/fieldsintelligence/fi-token/releases/latest'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTagFromUrl ''https://github.com/fieldsintelligence/fi-auth/releases/latest'''
     if ($r.ExitCode -eq 0) {
         Fail-Test 'URL without /tag/ should fail'
     }
     Assert-Contains $r.Combined 'could not parse a release tag' 'missing tag suffix'
-    $r = Invoke-Lib -Command 'Get-FiTokenTagFromUrl ''https://github.com/fieldsintelligence/fi-token/releases/tag/latest'''
+    $r = Invoke-Lib -Command 'Get-FiAuthTagFromUrl ''https://github.com/fieldsintelligence/fi-auth/releases/tag/latest'''
     if ($r.ExitCode -eq 0) {
         Fail-Test 'invalid tag in URL should fail'
     }
@@ -476,59 +476,59 @@ function Test-ParseReleaseTag {
 }
 
 function Test-VersionPinningAndInvalid {
-    $r = Invoke-Lib -Command 'Resolve-FiTokenVersion' -EnvVars @{ FI_TOKEN_VERSION = 'v0.3.0' }
+    $r = Invoke-Lib -Command 'Resolve-FiAuthVersion' -EnvVars @{ FI_AUTH_VERSION = 'v0.3.0' }
     Assert-Eq $r.ExitCode 0 'pinned version exit'
     Assert-Eq $r.StdOut 'v0.3.0' 'pinned version'
-    $r = Invoke-Lib -Command 'Resolve-FiTokenVersion' -EnvVars @{ FI_TOKEN_VERSION = 'v1.2.3-rc.1' }
+    $r = Invoke-Lib -Command 'Resolve-FiAuthVersion' -EnvVars @{ FI_AUTH_VERSION = 'v1.2.3-rc.1' }
     Assert-Eq $r.StdOut 'v1.2.3-rc.1' 'pinned pre-release'
-    $r = Invoke-Lib -Command 'Resolve-FiTokenVersion' -EnvVars @{
-        FI_TOKEN_VERSION    = ''
-        FI_TOKEN_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
+    $r = Invoke-Lib -Command 'Resolve-FiAuthVersion' -EnvVars @{
+        FI_AUTH_VERSION    = ''
+        FI_AUTH_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
     }
     if ($r.ExitCode -eq 0) {
-        Fail-Test 'empty FI_TOKEN_VERSION should fail'
+        Fail-Test 'empty FI_AUTH_VERSION should fail'
     }
     # Windows can keep an empty process environment variable; some Unix hosts
     # unset it. Either way the installer must fail closed and must not succeed.
-    if ($r.Combined.Contains('FI_TOKEN_VERSION must be a release tag')) {
-        Assert-Contains $r.Combined 'FI_TOKEN_VERSION must be a release tag' 'empty pin'
+    if ($r.Combined.Contains('FI_AUTH_VERSION must be a release tag')) {
+        Assert-Contains $r.Combined 'FI_AUTH_VERSION must be a release tag' 'empty pin'
     } else {
         Assert-Contains $r.Combined 'could not resolve the latest release' 'empty pin falls through only to a failing latest lookup'
     }
-    $r = Invoke-Lib -Command 'Resolve-FiTokenVersion' -EnvVars @{
-        FI_TOKEN_VERSION    = '0.3.0'
-        FI_TOKEN_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
+    $r = Invoke-Lib -Command 'Resolve-FiAuthVersion' -EnvVars @{
+        FI_AUTH_VERSION    = '0.3.0'
+        FI_AUTH_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
     }
     if ($r.ExitCode -eq 0) {
         Fail-Test 'tag without v should fail'
     }
-    Assert-Contains $r.Combined 'FI_TOKEN_VERSION must be a release tag' 'missing v prefix'
-    $r = Invoke-Lib -Command 'Resolve-FiTokenVersion' -EnvVars @{
-        FI_TOKEN_VERSION    = 'latest'
-        FI_TOKEN_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
+    Assert-Contains $r.Combined 'FI_AUTH_VERSION must be a release tag' 'missing v prefix'
+    $r = Invoke-Lib -Command 'Resolve-FiAuthVersion' -EnvVars @{
+        FI_AUTH_VERSION    = 'latest'
+        FI_AUTH_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
     }
     if ($r.ExitCode -eq 0) {
         Fail-Test 'non-tag pin should fail'
     }
-    Assert-Contains $r.Combined 'FI_TOKEN_VERSION must be a release tag' 'latest is not a tag'
-    $r = Invoke-Lib -Command 'Resolve-FiTokenVersion' -EnvVars @{
-        FI_TOKEN_VERSION    = 'v0.3.0;id'
-        FI_TOKEN_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
+    Assert-Contains $r.Combined 'FI_AUTH_VERSION must be a release tag' 'latest is not a tag'
+    $r = Invoke-Lib -Command 'Resolve-FiAuthVersion' -EnvVars @{
+        FI_AUTH_VERSION    = 'v0.3.0;id'
+        FI_AUTH_LATEST_URL = 'http://127.0.0.1:1/releases/latest'
     }
     if ($r.ExitCode -eq 0) {
         Fail-Test 'tag with junk should fail'
     }
-    Pass-Test 'FI_TOKEN_VERSION pinning and invalid/empty failure'
+    Pass-Test 'FI_AUTH_VERSION pinning and invalid/empty failure'
 }
 
 function Test-ReleaseTagValidation {
-    $r = Invoke-Lib -Command 'Test-FiTokenReleaseTag ''v0.3.0'''
+    $r = Invoke-Lib -Command 'Test-FiAuthReleaseTag ''v0.3.0'''
     Assert-Eq $r.StdOut 'True' 'v0.3.0 is valid'
-    $r = Invoke-Lib -Command 'Test-FiTokenReleaseTag ''v1.2.3-rc.1'''
+    $r = Invoke-Lib -Command 'Test-FiAuthReleaseTag ''v1.2.3-rc.1'''
     Assert-Eq $r.StdOut 'True' 'pre-release is valid'
-    $r = Invoke-Lib -Command 'Test-FiTokenReleaseTag ''v1.2.3+build'''
+    $r = Invoke-Lib -Command 'Test-FiAuthReleaseTag ''v1.2.3+build'''
     Assert-Eq $r.StdOut 'False' 'plus is not in the release tag pattern'
-    $r = Invoke-Lib -Command 'Test-FiTokenReleaseTag ''latest'''
+    $r = Invoke-Lib -Command 'Test-FiAuthReleaseTag ''latest'''
     Assert-Eq $r.StdOut 'False' 'latest is invalid'
     Pass-Test 'release tag validation matches the release workflow pattern'
 }
@@ -543,7 +543,7 @@ function Test-ChecksumPassAndFailClosed {
     $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
     Set-Content -LiteralPath (Join-Path $sums 'SHA256SUMS.txt') -Value "$hash  $ArchiveName" -Encoding ascii
     $sumsFile = Join-Path $sums 'SHA256SUMS.txt'
-    $cmd = "Test-FiTokenChecksum -ArchivePath '$archivePath' -SumsPath '$sumsFile' -ArchiveName '$ArchiveName'"
+    $cmd = "Test-FiAuthChecksum -ArchivePath '$archivePath' -SumsPath '$sumsFile' -ArchiveName '$ArchiveName'"
     $r = Invoke-Lib -Command $cmd
     if ($r.ExitCode -ne 0) {
         Fail-Test "matching checksum should pass: $($r.Combined)"
@@ -573,26 +573,26 @@ function Test-LocalArchiveInstall {
     $installDir = Join-Path $WorkDir 'prefix\bin'
     $pathWithoutInstall = [System.IO.Path]::GetTempPath().TrimEnd('\', '/')
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_VERSION       = $PinTag
-        FI_TOKEN_ARCH          = 'AMD64'
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
-        FI_TOKEN_LATEST_URL    = 'http://127.0.0.1:1/should-not-be-called'
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'AMD64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
+        FI_AUTH_LATEST_URL    = 'http://127.0.0.1:1/should-not-be-called'
         PATH                   = $pathWithoutInstall
     }
     if ($r.ExitCode -ne 0) {
         Fail-Test "local archive install failed: $($r.Combined)"
     }
-    $bin = Join-Path $installDir 'fi-token.exe'
+    $bin = Join-Path $installDir 'fi-auth.exe'
     if (-not (Test-Path -LiteralPath $bin -PathType Leaf)) {
         Fail-Test 'installed binary is missing'
     }
     $got = [System.IO.File]::ReadAllText($bin)
     Assert-Contains $got 'windows-x86' 'installed stub came from the windows x86_64 archive'
-    Assert-Contains $r.StdOut "Installed fi-token $PinTag" 'prints installed version'
-    Assert-Contains $r.StdOut 'fi-token login' 'next step login'
-    Assert-Contains $r.StdOut 'fi-token install grok' 'next step grok'
-    Assert-Contains $r.StdOut 'fi-token install goose' 'next step goose'
+    Assert-Contains $r.StdOut "Installed fi-auth $PinTag" 'prints installed version'
+    Assert-Contains $r.StdOut 'fi-auth login' 'next step login'
+    Assert-Contains $r.StdOut 'fi-auth install grok' 'next step grok'
+    Assert-Contains $r.StdOut 'fi-auth install goose' 'next step goose'
     Assert-Contains $r.StdOut 'is not on PATH' 'PATH guidance when install dir is absent from PATH'
     Assert-Contains $r.StdOut $installDir 'PATH guidance names the install directory'
 
@@ -601,10 +601,10 @@ function Test-LocalArchiveInstall {
     Write-Sums $tagDir
     $pathWithInstall = $installDir + [System.IO.Path]::PathSeparator + $pathWithoutInstall
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_VERSION       = $PinTag
-        FI_TOKEN_ARCH          = 'x86_64'
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
         PATH                   = $pathWithInstall
     }
     if ($r.ExitCode -ne 0) {
@@ -612,7 +612,7 @@ function Test-LocalArchiveInstall {
     }
     $got = [System.IO.File]::ReadAllText($bin)
     Assert-Contains $got 'windows-x86-replaced' 'atomic replace installs the new binary'
-    $leftover = @(Get-ChildItem -LiteralPath $installDir -Force -Filter '.fi-token.*' -ErrorAction SilentlyContinue)
+    $leftover = @(Get-ChildItem -LiteralPath $installDir -Force -Filter '.fi-auth.*' -ErrorAction SilentlyContinue)
     Assert-Eq $leftover.Count 0 'no leftover install temp file'
     Assert-NotContains $r.StdOut 'is not on PATH' 'no PATH guidance when install dir is already on PATH'
     Pass-Test 'local archive install, atomic replace, and PATH guidance'
@@ -624,17 +624,17 @@ function Test-InstallChecksumMismatchDoesNotInstall {
     Set-Content -LiteralPath (Join-Path $tagDir 'SHA256SUMS.txt') -Value ("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  $ArchiveName") -Encoding ascii
     $installDir = Join-Path $WorkDir 'bad-sum-install'
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_VERSION       = $PinTag
-        FI_TOKEN_ARCH          = 'x86_64'
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
         PATH                   = [System.IO.Path]::GetTempPath()
     }
     if ($r.ExitCode -eq 0) {
         Fail-Test 'install with a bad checksum should fail'
     }
     Assert-Contains $r.Combined 'checksum mismatch' 'install mismatch message'
-    if (Test-Path -LiteralPath (Join-Path $installDir 'fi-token.exe')) {
+    if (Test-Path -LiteralPath (Join-Path $installDir 'fi-auth.exe')) {
         Fail-Test 'checksum mismatch must not install a binary'
     }
     Pass-Test 'install fails closed on checksum mismatch and leaves no binary'
@@ -646,17 +646,17 @@ function Test-InstallMissingChecksumDoesNotInstall {
     Set-Content -LiteralPath (Join-Path $tagDir 'SHA256SUMS.txt') -Value 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  some-other-file.zip' -Encoding ascii
     $installDir = Join-Path $WorkDir 'missing-sum-install'
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_VERSION       = $PinTag
-        FI_TOKEN_ARCH          = 'x86_64'
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
         PATH                   = [System.IO.Path]::GetTempPath()
     }
     if ($r.ExitCode -eq 0) {
         Fail-Test 'install with a missing checksum entry should fail'
     }
     Assert-Contains $r.Combined 'no SHA-256 entry' 'install missing entry message'
-    if (Test-Path -LiteralPath (Join-Path $installDir 'fi-token.exe')) {
+    if (Test-Path -LiteralPath (Join-Path $installDir 'fi-auth.exe')) {
         Fail-Test 'missing checksum entry must not install a binary'
     }
     Pass-Test 'install fails closed on missing checksum entry and leaves no binary'
@@ -666,17 +666,17 @@ function Test-LatestRedirect {
     Setup-ReleaseTree
     $installDir = Join-Path $WorkDir 'latest-install'
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_ARCH          = 'x86_64'
-        FI_TOKEN_LATEST_URL    = $script:LatestUrl
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_LATEST_URL    = $script:LatestUrl
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
         PATH                   = [System.IO.Path]::GetTempPath()
     }
     if ($r.ExitCode -ne 0) {
         Fail-Test "latest redirect install failed: $($r.Combined)"
     }
-    Assert-Contains $r.StdOut "Installed fi-token $PinTag" 'latest redirect resolved the pin tag'
-    $got = [System.IO.File]::ReadAllText((Join-Path $installDir 'fi-token.exe'))
+    Assert-Contains $r.StdOut "Installed fi-auth $PinTag" 'latest redirect resolved the pin tag'
+    $got = [System.IO.File]::ReadAllText((Join-Path $installDir 'fi-auth.exe'))
     Assert-Contains $got 'windows-x86' 'latest install used the resolved tag archive'
     Pass-Test 'latest version is resolved by following the releases/latest redirect'
 }
@@ -685,28 +685,28 @@ function Test-VersionPinningInstall {
     Setup-ReleaseTree
     $installDir = Join-Path $WorkDir 'pin-install'
     $r = Invoke-Installer -EnvVars @{
-        FI_TOKEN_VERSION       = $PinTag
-        FI_TOKEN_ARCH          = 'x86_64'
-        FI_TOKEN_LATEST_URL    = 'http://127.0.0.1:1/releases/latest'
-        FI_TOKEN_DOWNLOAD_BASE = $script:DownloadBase
-        FI_TOKEN_INSTALL_DIR   = $installDir
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_LATEST_URL    = 'http://127.0.0.1:1/releases/latest'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
         PATH                   = [System.IO.Path]::GetTempPath()
     }
     if ($r.ExitCode -ne 0) {
         Fail-Test "pinned version install failed: $($r.Combined)"
     }
-    Assert-Contains $r.StdOut "Installed fi-token $PinTag" 'pinned install used FI_TOKEN_VERSION'
-    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'fi-token.exe') -PathType Leaf)) {
-        Fail-Test 'pinned install did not write fi-token.exe'
+    Assert-Contains $r.StdOut "Installed fi-auth $PinTag" 'pinned install used FI_AUTH_VERSION'
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'fi-auth.exe') -PathType Leaf)) {
+        Fail-Test 'pinned install did not write fi-auth.exe'
     }
-    Pass-Test 'FI_TOKEN_VERSION pinning skips latest-tag resolution'
+    Pass-Test 'FI_AUTH_VERSION pinning skips latest-tag resolution'
 }
 
 function Test-DefaultInstallDir {
-    $r = Invoke-Lib -Command 'Get-FiTokenDefaultInstallDir' -EnvVars @{ LOCALAPPDATA = (Join-Path $WorkDir 'LocalAppData') }
+    $r = Invoke-Lib -Command 'Get-FiAuthDefaultInstallDir' -EnvVars @{ LOCALAPPDATA = (Join-Path $WorkDir 'LocalAppData') }
     Assert-Eq $r.ExitCode 0 'default dir with LOCALAPPDATA exit'
-    $want = Join-Path (Join-Path $WorkDir 'LocalAppData') 'Programs\fi-token\bin'
-    Assert-Eq $r.StdOut $want 'default dir uses LOCALAPPDATA Programs\fi-token\bin'
+    $want = Join-Path (Join-Path $WorkDir 'LocalAppData') 'Programs\fi-auth\bin'
+    Assert-Eq $r.StdOut $want 'default dir uses LOCALAPPDATA Programs\fi-auth\bin'
     Pass-Test 'default install directory uses LOCALAPPDATA when set'
 }
 

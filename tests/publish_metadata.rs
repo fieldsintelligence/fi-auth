@@ -25,7 +25,7 @@ fn cargo_toml_is_ready_to_publish() {
     );
     for needle in [
         "readme = \"README.md\"",
-        "repository = \"https://github.com/fieldsintelligence/fi-token\"",
+        "repository = \"https://github.com/fieldsintelligence/fi-auth\"",
         "homepage = \"https://fieldsintelligence.com\"",
         "license = \"Apache-2.0\"",
         "\"command-line-utilities\"",
@@ -63,23 +63,23 @@ fn apache_license_file_is_present() {
 fn readme_covers_goose_and_grok_install() {
     let readme = read("README.md");
     assert!(
-        readme.contains("fi-token install goose"),
-        "README.md must document fi-token install goose"
+        readme.contains("fi-auth install goose"),
+        "README.md must document fi-auth install goose"
     );
     assert!(
-        readme.contains("fi-token install grok"),
-        "README.md must document fi-token install grok"
+        readme.contains("fi-auth install grok"),
+        "README.md must document fi-auth install grok"
     );
     assert!(
-        !readme.contains("fi-token goose install"),
-        "README.md must not document the old fi-token goose install command"
+        !readme.contains("fi-auth goose install"),
+        "README.md must not document the old fi-auth goose install command"
     );
     assert!(
-        !readme.contains("fi-token grok install"),
-        "README.md must not document the old fi-token grok install command"
+        !readme.contains("fi-auth grok install"),
+        "README.md must not document the old fi-auth grok install command"
     );
     assert!(
-        !readme.contains("fi-token grok-build"),
-        "README.md must not use the stale fi-token grok-build command"
+        !readme.contains("fi-auth grok-build"),
+        "README.md must not use the stale fi-auth grok-build command"
     );
 }
