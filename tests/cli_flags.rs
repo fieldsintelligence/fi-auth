@@ -166,7 +166,7 @@ fn version_flags_print_package_version() {
         assert!(out.status.success(), "{flag}");
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "fi-auth 0.4.4\n",
+            "fi-auth 0.4.5\n",
             "{flag}"
         );
         assert!(out.stderr.is_empty(), "{flag}");
