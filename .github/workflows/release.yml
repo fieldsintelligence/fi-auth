@@ -119,8 +119,9 @@ jobs:
       # Linux release binaries are fully static musl builds so they run on
       # older glibc (Raspberry Pi OS Bookworm) and on 32-bit armhf userland.
       # Native x86_64 and aarch64 use musl-tools. armv7 is cross-compiled
-      # with the musl.cc toolchain. aws-lc-sys and vendored libdbus need a
-      # C compiler and cmake.
+      # with the toolchain extracted from a digest-pinned ghcr.io/cross-rs
+      # image, so the job stays on the host rustup and rust-toolchain.toml.
+      # aws-lc-sys and vendored libdbus need a C compiler and cmake.
       - name: Install the Linux musl toolchain
         if: contains(matrix.target, 'linux-musl')
         shell: bash
@@ -135,14 +136,13 @@ jobs:
               musl-gcc --version
               ;;
             armv7-unknown-linux-musleabihf)
-              tarball="$RUNNER_TEMP/armv7l-linux-musleabihf-cross.tgz"
-              curl -fsSL -o "$tarball" https://musl.cc/armv7l-linux-musleabihf-cross.tgz
-              printf '%s  %s\n' \
-                'f49f1a15ec62364ef5e4edb4e3990c0e1d2d1a54c90153b8f3869dad63328a10' \
-                "$tarball" | sha256sum -c
+              image='ghcr.io/cross-rs/armv7-unknown-linux-musleabihf@sha256:56895ccdbc473efcc78a2ac984bcd57c9c4cd298a3d2f34b391b89b791daeb6e'
+              docker pull "$image"
+              cid=$(docker create "$image")
               mkdir -p "$HOME/musl-cross"
-              tar -C "$HOME/musl-cross" -xzf "$tarball"
-              "$HOME/musl-cross/armv7l-linux-musleabihf-cross/bin/armv7l-linux-musleabihf-gcc" --version
+              docker cp "$cid:/x-tools/arm-unknown-linux-musleabihf" "$HOME/musl-cross/arm-unknown-linux-musleabihf"
+              docker rm "$cid"
+              "$HOME/musl-cross/arm-unknown-linux-musleabihf/bin/arm-unknown-linux-musleabihf-gcc" --version
               ;;
             *)
               echo "no musl toolchain setup for $TARGET" >&2
@@ -163,14 +163,21 @@ jobs:
             aarch64-unknown-linux-musl)
               export CC_aarch64_unknown_linux_musl=musl-gcc
               export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+              # GCC 13/14 on ubuntu-24.04-arm defaults to -moutline-atomics and
+              # emits libgcc helpers such as __aarch64_ldadd4_sync. rustc links
+              # static musl with -nodefaultlibs, so those helpers are missing.
+              # Vendored libdbus-sys compiles dbus-sysdeps-unix.c with cc-rs,
+              # which reads CFLAGS_<target> (and CFLAGS as a fallback).
+              export CFLAGS_aarch64_unknown_linux_musl="-mno-outline-atomics"
+              export CFLAGS="${CFLAGS:+$CFLAGS }-mno-outline-atomics"
               export RUSTFLAGS="-C target-feature=+crt-static"
               ;;
             armv7-unknown-linux-musleabihf)
-              prefix="$HOME/musl-cross/armv7l-linux-musleabihf-cross"
+              prefix="$HOME/musl-cross/arm-unknown-linux-musleabihf"
               export PATH="$prefix/bin:$PATH"
-              export CC_armv7_unknown_linux_musleabihf="$prefix/bin/armv7l-linux-musleabihf-gcc"
-              export AR_armv7_unknown_linux_musleabihf="$prefix/bin/armv7l-linux-musleabihf-ar"
-              export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER="$prefix/bin/armv7l-linux-musleabihf-gcc"
+              export CC_armv7_unknown_linux_musleabihf="$prefix/bin/arm-unknown-linux-musleabihf-gcc"
+              export AR_armv7_unknown_linux_musleabihf="$prefix/bin/arm-unknown-linux-musleabihf-ar"
+              export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER="$prefix/bin/arm-unknown-linux-musleabihf-gcc"
               export RUSTFLAGS="-C target-feature=+crt-static"
               ;;
           esac
