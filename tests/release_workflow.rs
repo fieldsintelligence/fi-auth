@@ -274,6 +274,22 @@ fn build_matrix_covers_six_targets() {
         build.contains("docker pull") && build.contains("docker cp"),
         "PASS needs the armv7 toolchain extracted from the pinned ghcr.io image"
     );
+    assert!(
+        build.contains("docker cp \"$cid:/x-tools/arm-unknown-linux-musleabihf\" - | tar -C \"$HOME/musl-cross\" --delay-directory-restore --no-same-owner -xf -"),
+        "PASS needs armv7 docker cp streamed through tar with delayed directory restore"
+    );
+    assert!(
+        build.contains("chmod -R u+w \"$HOME/musl-cross/arm-unknown-linux-musleabihf\""),
+        "PASS needs the extracted armv7 toolchain made writable for the non-root runner"
+    );
+    assert!(
+        !build.contains("docker cp \"$cid:/x-tools/arm-unknown-linux-musleabihf\" \"$HOME/musl-cross/arm-unknown-linux-musleabihf\""),
+        "PASS needs armv7 docker cp to avoid writing a 0555 directory as non-root"
+    );
+    assert!(
+        build.contains("set -euo pipefail"),
+        "PASS needs pipefail so a docker cp or tar failure fails the musl toolchain step"
+    );
 }
 
 /// PASS: archives are named `fi-token-${TAG}-<target>` (.tar.gz, .zip on

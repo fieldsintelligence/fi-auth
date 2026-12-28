@@ -140,7 +140,13 @@ jobs:
               docker pull "$image"
               cid=$(docker create "$image")
               mkdir -p "$HOME/musl-cross"
-              docker cp "$cid:/x-tools/arm-unknown-linux-musleabihf" "$HOME/musl-cross/arm-unknown-linux-musleabihf"
+              # crosstool-ng ships this tree as mode 0555. A direct docker cp
+              # to a host directory copies that mode, then the non-root runner
+              # cannot mkdir inside it. Stream through tar and delay directory
+              # permission restore so extraction can finish, then make the
+              # tree writable.
+              docker cp "$cid:/x-tools/arm-unknown-linux-musleabihf" - | tar -C "$HOME/musl-cross" --delay-directory-restore --no-same-owner -xf -
+              chmod -R u+w "$HOME/musl-cross/arm-unknown-linux-musleabihf"
               docker rm "$cid"
               "$HOME/musl-cross/arm-unknown-linux-musleabihf/bin/arm-unknown-linux-musleabihf-gcc" --version
               ;;
