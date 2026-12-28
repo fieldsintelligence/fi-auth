@@ -85,32 +85,32 @@ pub enum PrintError {
 impl fmt::Display for PrintError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing => write!(f, "no cached token; run `fi-auth login`"),
+            Self::Missing => write!(f, "no cached token; run `fi-auth --login`"),
             Self::Unreadable => write!(f, "token cache is unreadable"),
             Self::NotRegularFile => write!(f, "token cache is not a regular file; refusing it"),
             Self::BadPermissions(m) => write!(
                 f,
-                "token cache has mode {m:o}; it must not be group/world accessible (chmod 600, or run `fi-auth login` again)"
+                "token cache has mode {m:o}; it must not be group/world accessible (chmod 600, or run `fi-auth --login` again)"
             ),
-            Self::Malformed => write!(f, "token cache is malformed; run `fi-auth login`"),
-            Self::InvalidToken => write!(f, "cached token is not usable; run `fi-auth login`"),
-            Self::Expired => write!(f, "cached token expired or about to; run `fi-auth login`"),
+            Self::Malformed => write!(f, "token cache is malformed; run `fi-auth --login`"),
+            Self::InvalidToken => write!(f, "cached token is not usable; run `fi-auth --login`"),
+            Self::Expired => write!(f, "cached token expired or about to; run `fi-auth --login`"),
             Self::NoCachePath => write!(
                 f,
                 "cannot locate the token cache (set HOME or {ENV_CACHE} to an absolute path)"
             ),
-            Self::NotLoggedIn => write!(f, "not logged in; run `fi-auth login`"),
+            Self::NotLoggedIn => write!(f, "not logged in; run `fi-auth --login`"),
             Self::KeychainUnavailable => write!(
                 f,
-                "keychain unavailable, cannot refresh; unlock it or run `fi-auth login`"
+                "keychain unavailable, cannot refresh; unlock it or run `fi-auth --login`"
             ),
             Self::RefreshRejected => write!(
                 f,
-                "session ended (refresh token rejected); run `fi-auth login`"
+                "session ended (refresh token rejected); run `fi-auth --login`"
             ),
             Self::RefreshFailed(why) => write!(f, "token refresh failed: {why}"),
             Self::Config(why) => write!(f, "config error: {why}"),
-            Self::SignInRequired => write!(f, "sign in again; run `fi-auth login`"),
+            Self::SignInRequired => write!(f, "sign in again; run `fi-auth --login`"),
         }
     }
 }

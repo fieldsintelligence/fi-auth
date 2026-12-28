@@ -24,10 +24,10 @@ pub struct OidcConfig {
     pub issuer: String,
     pub client_id: String,
     pub scope: String,
-    /// Explicit self-service password-change URL. When unset, `password`
+    /// Explicit self-service password-change URL. When unset, `--password`
     /// derives Authentik's default flow from an Authentik issuer.
     pub password_change_url: Option<String>,
-    /// Explicit WebAuthn / YubiKey enrollment URL. When unset, `mfa register`
+    /// Explicit WebAuthn / YubiKey enrollment URL. When unset, `--mfa-register`
     /// derives Authentik's default authenticator setup flow from an
     /// Authentik issuer.
     pub mfa_register_url: Option<String>,

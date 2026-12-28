@@ -19,7 +19,7 @@ pub const START_PATH: &str = "/start";
 const START_JS_PATH: &str = "/start.js";
 const START_JS: &str = "document.forms[0].submit();\n";
 
-const EXPIRED_LINK_BODY: &str = "This sign-in link has expired. Run fi-auth login again.\n";
+const EXPIRED_LINK_BODY: &str = "This sign-in link has expired. Run fi-auth --login again.\n";
 const SIGNED_IN_BODY: &str = "Signed in. You can close this window and return to the terminal.\n";
 const BAD_REQUEST_BODY: &str = "Bad request.\n";
 const SIGN_IN_FAILED_BODY: &str = "Sign-in failed. See the terminal.\n";

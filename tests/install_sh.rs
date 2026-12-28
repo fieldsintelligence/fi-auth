@@ -42,7 +42,7 @@ fn install_sh_is_posix_sh_with_strict_mode() {
         "https://github.com/fieldsintelligence/fi-auth/releases/latest",
         "sha256sum",
         "shasum -a 256",
-        "fi-auth login",
+        "fi-auth --login",
         "fi-auth --install grok",
         "fi-auth --install goose",
     ] {

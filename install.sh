@@ -487,7 +487,7 @@ main() {
 	fi
 
 	printf '\nNext steps:\n'
-	printf '  fi-auth login\n'
+	printf '  fi-auth --login\n'
 	printf '  fi-auth --install grok\n'
 	printf '  fi-auth --install goose\n'
 }

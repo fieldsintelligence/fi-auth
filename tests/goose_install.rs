@@ -272,14 +272,14 @@ fn bin_cmd(args: &[&str]) -> Command {
 
 #[test]
 fn cli_goose_install_and_bin_are_accepted_flags() {
-    let help = bin_cmd(&["help"]).output().unwrap();
+    let help = bin_cmd(&["--help"]).output().unwrap();
     assert!(help.status.success());
     let usage = String::from_utf8(help.stderr).unwrap();
     assert!(usage.contains("--install goose"), "{usage}");
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(
         usage.contains(
-            "usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]"
+            "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]"
         ),
         "{usage}"
     );

@@ -112,12 +112,12 @@ fn built_binary_is_named_fi_auth() {
     assert!(b.is_file(), "PASS needs {} to exist", b.display());
 }
 
-/// PASS: `fi-auth help` exits 0 and its usage line starts `usage: fi-auth `.
+/// PASS: `fi-auth --help` exits 0 and its usage line starts `usage: fi-auth `.
 #[test]
 fn help_usage_names_fi_auth() {
     let sb = Sandbox::new();
-    let out = sb.cmd(&["help"]).output().unwrap();
-    assert!(out.status.success(), "fi-auth help exits 0");
+    let out = sb.cmd(&["--help"]).output().unwrap();
+    assert!(out.status.success(), "fi-auth --help exits 0");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         err.starts_with("usage: fi-auth "),
@@ -212,7 +212,7 @@ fn print_ignores_old_cache_folder_and_old_env() {
 }
 
 /// touch old state).
-/// PASS: `fi-auth logout` removes `$XDG_CACHE_HOME/fi-auth/token.json`,
+/// PASS: `fi-auth --logout` removes `$XDG_CACHE_HOME/fi-auth/token.json`,
 /// leaves the old-folder cache file and the old-env cache file in place,
 /// and every stderr line carries the `fi-auth:` prefix.
 #[test]
@@ -225,7 +225,7 @@ fn logout_removes_new_cache_only() {
     private_cache(&old, "synthetic-old");
     private_cache(&old_env_file, "synthetic-old-env");
     let out = sb
-        .cmd(&["logout"])
+        .cmd(&["--logout"])
         .env(format!("{OLD_ENV_PREFIX}CACHE"), &old_env_file)
         .output()
         .unwrap();
@@ -241,14 +241,14 @@ fn logout_removes_new_cache_only() {
         old_env_file.exists(),
         "PASS needs logout to ignore the old cache env var"
     );
-    stderr_lines_are_fi_auth(&out, "logout");
+    stderr_lines_are_fi_auth(&out, "--logout");
 }
 
-/// `fi-auth logout` does not touch
+/// `fi-auth --logout` does not touch
 /// `com.fieldsintelligence.<old>`. Real Secret Service only; skipped unless
 /// `FIELDS_REAL_KEYRING=1` (CI's throw-away unlocked keyring).
 /// PASS: after seeding a dummy under the old service and the new service for
-/// the same account, `fi-auth logout` deletes the new entry and the old
+/// the same account, `fi-auth --logout` deletes the new entry and the old
 /// entry is still readable with the same value.
 #[test]
 fn logout_never_touches_the_old_keychain_service() {
@@ -278,7 +278,7 @@ fn logout_never_touches_the_old_keychain_service() {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(bin());
     // Keep the session bus from the CI dbus-run-session; isolate files.
-    cmd.arg("logout")
+    cmd.arg("--logout")
         .env("FIELDS_OIDC_ISSUER", ISSUER)
         .env("FIELDS_OIDC_CLIENT_ID", CLIENT)
         .env("FI_AUTH_CACHE", dir.path().join("token.json"))
@@ -286,17 +286,17 @@ fn logout_never_touches_the_old_keychain_service() {
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
-        "fi-auth logout succeeds against a real keyring: {:?}",
+        "fi-auth --logout succeeds against a real keyring: {:?}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
         matches!(new.get_password(), Err(keyring::Error::NoEntry)),
-        "PASS needs fi-auth logout to delete the com.fieldsintelligence.fi-auth entry"
+        "PASS needs fi-auth --logout to delete the com.fieldsintelligence.fi-auth entry"
     );
     assert_eq!(
         old.get_password().ok().as_deref(),
         Some(DUMMY_OLD),
-        "PASS needs the old-service entry untouched by fi-auth logout"
+        "PASS needs the old-service entry untouched by fi-auth --logout"
     );
     println!("fi-auth: logout left the old keychain service untouched");
 }

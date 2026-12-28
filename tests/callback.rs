@@ -184,7 +184,7 @@ fn location(resp: &str) -> String {
         .to_string()
 }
 
-const EXPIRED: &str = "This sign-in link has expired. Run fi-auth login again.";
+const EXPIRED: &str = "This sign-in link has expired. Run fi-auth --login again.";
 
 fn with_login_timeout(limits: Limits, login_timeout: Duration) -> Limits {
     Limits {

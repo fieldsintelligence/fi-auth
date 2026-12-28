@@ -402,7 +402,7 @@ fn bin_version_flags_print_package_version() {
         assert!(out.status.success(), "{flag}");
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "fi-auth 0.4.1\n",
+            "fi-auth 0.4.2\n",
             "{flag}"
         );
         assert!(out.stderr.is_empty(), "{flag}");
@@ -505,7 +505,7 @@ fn bin_logout_removes_the_cache_file() {
     let d = tempfile::tempdir().unwrap();
     let p = private_file(d.path(), &cache_json(TOKEN, fi_auth::now_unix() + 3600));
     let out = isolated(
-        Command::new(env!("CARGO_BIN_EXE_fi-auth")).arg("logout"),
+        Command::new(env!("CARGO_BIN_EXE_fi-auth")).arg("--logout"),
         &p,
     )
     .output()

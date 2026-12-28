@@ -1,7 +1,7 @@
 //! `fi-auth --token` prints a Fields Intelligence gateway access token.
-//! `fi-auth login` signs a person in. `fi-auth logout` forgets it.
-//! `fi-auth password` opens the identity provider's password-change page.
-//! `fi-auth mfa register` opens the WebAuthn enrollment page.
+//! `fi-auth --login` signs a person in. `fi-auth --logout` forgets it.
+//! `fi-auth --password` opens the identity provider's password-change page.
+//! `fi-auth --mfa-register` opens the WebAuthn enrollment page.
 //! `fi-auth --install grok` and `fi-auth --install goose` write harness config.
 
 use fi_auth::cache::{self, CachePathError, PrintError};
@@ -14,26 +14,27 @@ use fi_auth::{
 use std::io::Write;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]
+const USAGE: &str =
+    "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]
   --token    print an access token to stdout, refreshing it if needed,
              or fail with no output
-  login      sign in with the browser (OIDC + PKCE S256)
+  --login    sign in with the browser (OIDC + PKCE S256)
              --fresh  probe the browser session with prompt=none, then
                       finish sign-in in the same tab (prompt=login when
                       a session is already live)
-  logout     revoke the refresh token at the issuer, end the browser session
+  --logout   revoke the refresh token at the issuer, end the browser session
              (this also signs the browser out of other FI web apps, including
              Fields Chat), then delete the cached tokens and the keychain
              refresh token. Exit 0 if the local delete succeeded, even when
              the issuer revoke did not complete
              --local-only  delete only the local cache and keychain entry
-  password   open the identity provider's password-change page in the browser.
+  --password open the identity provider's password-change page in the browser.
              fi-auth never reads or stores the password. After the change,
-             run fi-auth login --fresh if the provider revoked the session
-  mfa register
+             run fi-auth --login --fresh if the provider revoked the session
+  --mfa-register
              open the identity provider's WebAuthn enrollment page in the
              browser. Insert and touch your YubiKey when prompted, then
-             run fi-auth login --fresh to verify 2FA
+             run fi-auth --login --fresh to verify 2FA
   --install grok
              merge the Fields Intelligence models and auth provider into
              ~/.grok/config.toml without clobbering other settings.
@@ -46,7 +47,9 @@ const USAGE: &str = "usage: fi-auth [--token|--install grok|goose] [login|logout
              --bin PATH  absolute path of the fi-auth binary to put in
                          auth.command (default: this executable)
   -V, --version
-             print fi-auth and the package version";
+             print fi-auth and the package version
+  -h, --help
+             print this help";
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok()
@@ -172,7 +175,7 @@ fn mfa_register() -> ExitCode {
     let cfg = match load_config() {
         Ok(cfg) => cfg,
         Err(e) => {
-            eprintln!("fi-auth: mfa register failed: {e}");
+            eprintln!("fi-auth: mfa-register failed: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -309,21 +312,76 @@ fn usage_error() -> ExitCode {
     ExitCode::from(2)
 }
 
-/// Parse `--install grok|goose` with optional `--bin PATH` and, for grok,
-/// `--set-default`. Flags may appear before or after the target.
-fn install_from_args(args: &[&str]) -> ExitCode {
-    let mut saw_install = false;
-    let mut target: Option<&str> = None;
-    let mut bin: Option<&str> = None;
+fn set_once(flag: &mut bool) -> bool {
+    if *flag {
+        false
+    } else {
+        *flag = true;
+        true
+    }
+}
+
+/// Parse root flags. Primary actions are mutually exclusive. Modifier flags
+/// may appear before or after their primary action.
+fn dispatch(args: &[&str]) -> ExitCode {
+    let mut token = false;
+    let mut login_flag = false;
+    let mut logout_flag = false;
+    let mut password_flag = false;
+    let mut mfa_register_flag = false;
+    let mut install = false;
+    let mut fresh = false;
+    let mut local_only = false;
     let mut set_default = false;
+    let mut bin: Option<&str> = None;
+    let mut target: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i] {
-            "--install" => {
-                if saw_install {
+            "--token" => {
+                if !set_once(&mut token) {
                     return usage_error();
                 }
-                saw_install = true;
+            }
+            "--login" => {
+                if !set_once(&mut login_flag) {
+                    return usage_error();
+                }
+            }
+            "--logout" => {
+                if !set_once(&mut logout_flag) {
+                    return usage_error();
+                }
+            }
+            "--password" => {
+                if !set_once(&mut password_flag) {
+                    return usage_error();
+                }
+            }
+            "--mfa-register" => {
+                if !set_once(&mut mfa_register_flag) {
+                    return usage_error();
+                }
+            }
+            "--install" => {
+                if !set_once(&mut install) {
+                    return usage_error();
+                }
+            }
+            "--fresh" => {
+                if !set_once(&mut fresh) {
+                    return usage_error();
+                }
+            }
+            "--local-only" => {
+                if !set_once(&mut local_only) {
+                    return usage_error();
+                }
+            }
+            "--set-default" => {
+                if !set_once(&mut set_default) {
+                    return usage_error();
+                }
             }
             "--bin" => {
                 if bin.is_some() {
@@ -335,12 +393,7 @@ fn install_from_args(args: &[&str]) -> ExitCode {
                     None => return usage_error(),
                 }
             }
-            "--set-default" => {
-                if set_default {
-                    return usage_error();
-                }
-                set_default = true;
-            }
+            "-h" | "--help" | "-V" | "--version" => return usage_error(),
             other if other.starts_with('-') => return usage_error(),
             other => {
                 if target.is_some() {
@@ -351,9 +404,50 @@ fn install_from_args(args: &[&str]) -> ExitCode {
         }
         i += 1;
     }
-    if !saw_install {
+
+    let primaries = [
+        token,
+        login_flag,
+        logout_flag,
+        password_flag,
+        mfa_register_flag,
+        install,
+    ]
+    .into_iter()
+    .filter(|seen| *seen)
+    .count();
+    if primaries != 1 {
         return usage_error();
     }
+    if fresh && !login_flag {
+        return usage_error();
+    }
+    if local_only && !logout_flag {
+        return usage_error();
+    }
+    if (bin.is_some() || set_default) && !install {
+        return usage_error();
+    }
+    if target.is_some() && !install {
+        return usage_error();
+    }
+
+    if token {
+        return print_token();
+    }
+    if login_flag {
+        return login(fresh);
+    }
+    if logout_flag {
+        return logout(local_only);
+    }
+    if password_flag {
+        return password();
+    }
+    if mfa_register_flag {
+        return mfa_register();
+    }
+
     match target {
         None => {
             eprintln!("fi-auth: --install requires a harness: grok or goose");
@@ -379,54 +473,20 @@ fn install_from_args(args: &[&str]) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if args.contains(&"--token") {
-        return if args.as_slice() == ["--token"] {
-            print_token()
-        } else {
-            usage_error()
-        };
-    }
     match args.as_slice() {
-        ["goose", ..] => {
-            eprintln!("fi-auth: use 'fi-auth --install goose' instead");
-            return ExitCode::from(2);
-        }
-        ["grok", ..] => {
-            eprintln!("fi-auth: use 'fi-auth --install grok' instead");
-            return ExitCode::from(2);
-        }
-        _ => {}
-    }
-    if args
-        .iter()
-        .any(|arg| matches!(*arg, "--install" | "--bin" | "--set-default"))
-    {
-        return install_from_args(&args);
-    }
-    match args.as_slice() {
-        [] | ["help" | "-h" | "--help"] => print_help(),
+        [] | ["-h" | "--help"] => print_help(),
         ["-V" | "--version"] => {
             println!("fi-auth {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["login"] => login(false),
-        ["login", "--fresh"] => login(true),
-        ["logout"] => logout(false),
-        ["logout", "--local-only"] => logout(true),
-        ["password"] => password(),
-        ["password", ..] => usage_error(),
-        ["mfa"] => {
-            eprintln!("fi-auth: mfa requires a subcommand: register");
-            eprintln!("{USAGE}");
+        ["goose", ..] => {
+            eprintln!("fi-auth: use 'fi-auth --install goose' instead");
             ExitCode::from(2)
         }
-        ["mfa", "register"] => mfa_register(),
-        ["mfa", "register", ..] => usage_error(),
-        ["mfa", target, ..] => {
-            eprintln!("fi-auth: unknown mfa subcommand '{target}'; use register");
-            eprintln!("{USAGE}");
+        ["grok", ..] => {
+            eprintln!("fi-auth: use 'fi-auth --install grok' instead");
             ExitCode::from(2)
         }
-        _ => usage_error(),
+        _ => dispatch(&args),
     }
 }

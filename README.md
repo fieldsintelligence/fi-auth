@@ -74,7 +74,7 @@ and `cargo install` are under [Reference: Install](#install-1).
 
 Think of it as a hotel key card.
 
-1. **Check in once.** Run `fi-auth login`. Your browser opens to the sign-in
+1. **Check in once.** Run `fi-auth --login`. Your browser opens to the sign-in
    page, and you sign in the usual way. `fi-auth` never sees your
    password.
 2. **Get two cards.** The sign-in page gives back a short-lived pass, good
@@ -110,7 +110,7 @@ sequenceDiagram
 ```
 
 In more technical terms: `fi-auth` is a public OIDC client (PKCE S256, no
-client secret). `login` opens the system browser to
+client secret). `--login` opens the system browser to
 `http://127.0.0.1:8765/start`, and the identity provider redirects to
 `http://127.0.0.1:8765/callback`. The refresh token is stored only in the
 OS keychain. The access token, its expiry, and the ID token (when the
@@ -191,7 +191,7 @@ otherwise under `$XDG_CONFIG_HOME/goose`, `%APPDATA%\Block\goose\config` on Wind
 
 After install:
 
-1. Run `fi-auth login`.
+1. Run `fi-auth --login`.
 2. In goose, pick the "Fields Intelligence" provider and model
    `fields-core` (or `fields-aux` or `fields-sec`).
 
@@ -264,7 +264,7 @@ in the grok-build README.
 
 After install:
 
-1. Run `fi-auth login`.
+1. Run `fi-auth --login`.
 2. Start `grok`. If another default model is still configured, pass
    `--set-default` on a later install or select `fields-core` in grok.
 
@@ -310,41 +310,41 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]
+usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]
 ```
 
 Running `fi-auth` with no arguments prints this help and exits 0.
 
 | Command | What it does |
 | --- | --- |
-| `fi-auth login` | Sign in with the browser (OIDC + PKCE S256). |
-| `fi-auth login --fresh` | Probe the browser session with `prompt=none`, then finish sign-in in the same tab. A logged-out session continues to a plain authorize request. A live session continues to authorize with `prompt=login`. |
+| `fi-auth --login` | Sign in with the browser (OIDC + PKCE S256). |
+| `fi-auth --login --fresh` | Probe the browser session with `prompt=none`, then finish sign-in in the same tab. A logged-out session continues to a plain authorize request. A live session continues to authorize with `prompt=login`. |
 | `fi-auth --token` | Print an access token to stdout, refreshing it if needed, or fail with no token on stdout. |
-| `fi-auth logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
-| `fi-auth logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
-| `fi-auth password` | Open the identity provider's self-service password-change page in the browser. `fi-auth` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-auth login --fresh` if the provider revoked the current session. |
-| `fi-auth mfa register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-auth login --fresh` to verify 2FA. |
+| `fi-auth --logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
+| `fi-auth --logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
+| `fi-auth --password` | Open the identity provider's self-service password-change page in the browser. `fi-auth` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-auth --login --fresh` if the provider revoked the current session. |
+| `fi-auth --mfa-register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-auth --login --fresh` to verify 2FA. |
 | `fi-auth --install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path and `auth.args` to `--token`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
 | `fi-auth --install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-auth` path into `[auth_provider.fields].command` and `args = ["--token"]`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
-| `fi-auth help` | Print the usage text. `-h` and `--help` do the same. Running `fi-auth` with no arguments does the same. |
+| `fi-auth --help` | Print the usage text. `-h` and `--help` do the same. Running `fi-auth` with no arguments does the same. |
 | `fi-auth --version` | Print `fi-auth` and the package version. `-V` does the same. |
 
-`login` opens the system browser to `http://127.0.0.1:8765/start` (`open`
+`--login` opens the system browser to `http://127.0.0.1:8765/start` (`open`
 on macOS, `xdg-open` on Linux, `cmd /c start` on Windows) and waits up to
 5 minutes. That page redirects to the Fields sign-in page. For plain
-`login`, every visit before the browser returns, or before the wait ends,
+`--login`, every visit before the browser returns, or before the wait ends,
 redirects to the same authorize URL (same `state` and PKCE challenge).
-`login --fresh` uses a probe hop and then a final hop in the same tab.
+`--login --fresh` uses a probe hop and then a final hop in the same tab.
 The command prints the link only when it cannot open a browser. That
 printed line is a fallback.
 
 After sign-in completes, or after the 5 minute wait, `/start` responds
-410 Gone with: "This sign-in link has expired. Run fi-auth login again."
-After the `fi-auth login` process exits, a later visit to `/start` gets
+410 Gone with: "This sign-in link has expired. Run fi-auth --login again."
+After the `fi-auth --login` process exits, a later visit to `/start` gets
 "connection refused", not the 410 page.
 
 The terminal never shows the state, the PKCE challenge or verifier, the
-authorization code, or any token. `fi-auth login --fresh` first sends
+authorization code, or any token. `fi-auth --login --fresh` first sends
 `prompt=none`. If the provider returns `login_required`, the callback
 redirects in the same tab to a plain authorize request. If the probe
 returns a code, that code is discarded and the callback redirects to
@@ -353,7 +353,7 @@ once. The default scope is `openid offline_access tenant_id`.
 `tenant_id` is required so the gateway accepts the access token; the
 identity provider sets the value.
 
-`login` includes `offline_access` only when a refresh token can be stored.
+`--login` includes `offline_access` only when a refresh token can be stored.
 It probes the keychain with a fixed non-token value under a fixed account,
 separate from the saved refresh token. If the keychain cannot be opened,
 or the probe fails, the authorize request omits `offline_access` even when
@@ -366,12 +366,12 @@ fi-auth: a refresh token may still be live at the issuer; it was not stored
 
 That line contains no token.
 
-`logout` reads the refresh token from the keychain and the access token
+`--logout` reads the refresh token from the keychain and the access token
 and ID token from the cache. It POSTs the refresh token to the discovery
 `revocation_endpoint` (RFC 7009, `token_type_hint=refresh_token`,
 `client_id`, no client secret). When the cache holds an access token, it
 POSTs that token too, with `token_type_hint=access_token`. It then opens
-the discovery `end_session_endpoint` in the browser, the same way `login`
+the discovery `end_session_endpoint` in the browser, the same way `--login`
 opens its browser: `id_token_hint` when an ID token is cached, and
 `client_id` always. That hint is only in the URL handed to the browser.
 If the browser cannot be opened, logout prints the end-session URL with
@@ -382,31 +382,31 @@ keychain entry are deleted after those steps. If the revocation endpoint
 is missing, the network fails, or the server returns a non-2xx status,
 logout still deletes the local state, prints
 `fi-auth: warning: issuer revoke did not complete: ...` on stderr, and
-exits 0. `fi-auth logout --local-only` skips the issuer and the browser.
+exits 0. `fi-auth --logout --local-only` skips the issuer and the browser.
 
-`password` never handles the password itself. It resolves a password-change
-URL, runs the same host preflight as `login`, and opens that URL in the
+`--password` never handles the password itself. It resolves a password-change
+URL, runs the same host preflight as `--login`, and opens that URL in the
 system browser (`open` on macOS, `xdg-open` on Linux, `cmd /c start` on
 Windows). An explicit `FIELDS_PASSWORD_CHANGE_URL` or `password_change_url`
 in `config.json` is used when set. Otherwise, an Authentik issuer of the
 form `<origin>/application/o/<slug>/` (trailing slash optional) maps to
 `<origin>/if/flow/default-password-change/`. Other identity providers need
-the override. If the browser cannot be opened, `password` prints the URL on
+the override. If the browser cannot be opened, `--password` prints the URL on
 stderr. Stdout stays empty. After a successful password change, some
 providers revoke active sessions and refresh tokens; run
-`fi-auth login --fresh` to sign in again and refresh the local tokens.
+`fi-auth --login --fresh` to sign in again and refresh the local tokens.
 
-`mfa register` never talks to the YubiKey itself. WebAuthn enrollment is
+`--mfa-register` never talks to the YubiKey itself. WebAuthn enrollment is
 bound to the identity provider's origin, so the command resolves an
-enrollment URL, runs the same host preflight as `login`, and opens that URL
+enrollment URL, runs the same host preflight as `--login`, and opens that URL
 in the system browser. An explicit `FIELDS_MFA_REGISTER_URL` or
 `mfa_register_url` in `config.json` is used when set. Otherwise, an
 Authentik issuer of the form `<origin>/application/o/<slug>/` (trailing
 slash optional) maps to
 `<origin>/if/flow/default-authenticator-webauthn-setup/`. Other identity
-providers need the override. If the browser cannot be opened, `mfa register`
+providers need the override. If the browser cannot be opened, `--mfa-register`
 prints the URL on stderr. Stdout stays empty. Insert and touch the YubiKey
-when the browser prompts, then run `fi-auth login --fresh` to verify 2FA.
+when the browser prompts, then run `fi-auth --login --fresh` to verify 2FA.
 
 `--token` does not resolve the issuer. If a cached access token is present,
 well formed, private, and still valid for at least 60 seconds, `--token`
@@ -439,11 +439,11 @@ overrides the built-in defaults. Unknown fields are rejected. See
 ```
 
 Optional `password_change_url` sets the self-service password-change page
-used by `fi-auth password`. When it is absent, an Authentik issuer derives
+used by `fi-auth --password`. When it is absent, an Authentik issuer derives
 that page; other issuers need the field or `FIELDS_PASSWORD_CHANGE_URL`.
 
 Optional `mfa_register_url` sets the WebAuthn enrollment page used by
-`fi-auth mfa register`. When it is absent, an Authentik issuer derives
+`fi-auth --mfa-register`. When it is absent, an Authentik issuer derives
 that page; other issuers need the field or `FIELDS_MFA_REGISTER_URL`.
 
 The issuer and any configured `password_change_url` or `mfa_register_url`
@@ -455,12 +455,12 @@ mocks).
 | Variable | Role |
 | --- | --- |
 | `FI_AUTH_CONFIG` | Absolute path to the config file. A relative or empty value is ignored, and the XDG default path is used. |
-| `FI_AUTH_CACHE` | When set (including to an empty string), must be an absolute path to the access-token cache file. A relative or empty value is an error for `--token`, `login`, and `logout`. There is no fallback to the XDG or home cache. |
+| `FI_AUTH_CACHE` | When set (including to an empty string), must be an absolute path to the access-token cache file. A relative or empty value is an error for `--token`, `--login`, and `--logout`. There is no fallback to the XDG or home cache. |
 | `FIELDS_OIDC_ISSUER` | Override the issuer URL. |
 | `FIELDS_OIDC_CLIENT_ID` | Override the client id. |
 | `FIELDS_OIDC_SCOPE` | Override the OIDC scope. |
-| `FIELDS_PASSWORD_CHANGE_URL` | Override the password-change URL used by `fi-auth password`. |
-| `FIELDS_MFA_REGISTER_URL` | Override the WebAuthn enrollment URL used by `fi-auth mfa register`. |
+| `FIELDS_PASSWORD_CHANGE_URL` | Override the password-change URL used by `fi-auth --password`. |
+| `FIELDS_MFA_REGISTER_URL` | Override the WebAuthn enrollment URL used by `fi-auth --mfa-register`. |
 | `XDG_CONFIG_HOME` | Config directory root when it is an absolute path. A relative value is ignored. |
 | `XDG_CACHE_HOME` | Cache directory root when it is an absolute path. A relative value is ignored, as the XDG base directory spec says. |
 | `GOOSE_PATH_ROOT` | Honoured by `fi-auth --install goose` the same way goose honours it. When absolute, the provider file is written under `$GOOSE_PATH_ROOT/config`. |
@@ -481,7 +481,7 @@ mocks).
 
 The cache check accepts an existing regular file and leaves its bytes and
 mode alone. `--token` still refuses a group- or world-accessible file when
-it reads one. A symlink at the cache file is not followed; `login`
+it reads one. A symlink at the cache file is not followed; `--login`
 replaces it with a regular mode `0600` file. Existing ancestors may be
 symlinks: they are resolved, and each directory on the resolved path must
 be owned by root or the current user, with no group or world write, except
@@ -490,7 +490,7 @@ world-writable. The final cache directory, and any directory this check
 creates, must not be a symlink. The final cache directory must be owned by
 the current user and must not be group- or world-writable. A pre-existing
 directory is not chmodded. Missing directories are created mode `0700`
-under the resolved path. `login` runs this check before discovery and
+under the resolved path. `--login` runs this check before discovery and
 before the browser.
 
 The refresh token never goes to a file, an environment variable, stdout,

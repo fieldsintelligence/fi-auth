@@ -90,4 +90,16 @@ fn readme_covers_goose_and_grok_install() {
         !readme.contains("fi-auth grok-build"),
         "README.md must not use the stale fi-auth grok-build command"
     );
+    for needle in [
+        "fi-auth --login",
+        "fi-auth --logout",
+        "fi-auth --password",
+        "fi-auth --mfa-register",
+        "fi-auth --help",
+    ] {
+        assert!(
+            readme.contains(needle),
+            "README.md must document {needle:?}"
+        );
+    }
 }

@@ -216,7 +216,7 @@ pub fn run_login_with(
     })
 }
 
-/// The whole `login` subcommand as `main` runs it, writing every message to
+/// The whole `--login` command as `main` runs it, writing every message to
 /// `err` (stderr in `main`). Messages never contain the code, state,
 /// verifier, callback query, or any token. Returns true on success.
 #[allow(clippy::too_many_arguments)]
@@ -321,7 +321,7 @@ pub fn login_command_with(
             if !outcome.refresh_saved {
                 let _ = writeln!(
                     err,
-                    "fi-auth: warning: refresh unavailable (no refresh token issued, or keychain unavailable); run login again when the access token expires"
+                    "fi-auth: warning: refresh unavailable (no refresh token issued, or keychain unavailable); run fi-auth --login again when the access token expires"
                 );
             }
             true
