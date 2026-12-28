@@ -159,6 +159,10 @@ fn password() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(e) = account::resolve_password_change_url(&cfg) {
+        eprintln!("fi-auth: password failed: {e}");
+        return ExitCode::FAILURE;
+    }
     let listener = match std::net::TcpListener::bind(oidc::LISTEN_ADDR) {
         Ok(listener) => listener,
         Err(e) => {
@@ -194,6 +198,10 @@ fn mfa_register() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(e) = account::resolve_mfa_register_url(&cfg) {
+        eprintln!("fi-auth: mfa-register failed: {e}");
+        return ExitCode::FAILURE;
+    }
     let listener = match std::net::TcpListener::bind(oidc::LISTEN_ADDR) {
         Ok(listener) => listener,
         Err(e) => {

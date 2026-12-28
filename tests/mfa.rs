@@ -497,17 +497,20 @@ fn bin_help_documents_mfa_register() {
 #[test]
 fn bin_mfa_register_non_authentik_without_override_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("--mfa-register")
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-auth"));
+    cmd.arg("--mfa-register")
         .env_clear()
         .env("HOME", dir.path())
         .env(
             "FIELDS_OIDC_ISSUER",
             "https://login.microsoftonline.com/tenant/v2.0",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
-        .output()
-        .unwrap();
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test");
+    #[cfg(windows)]
+    if let Ok(system_root) = std::env::var("SystemRoot") {
+        cmd.env("SystemRoot", system_root);
+    }
+    let out = cmd.output().unwrap();
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
