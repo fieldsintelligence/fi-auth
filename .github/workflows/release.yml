@@ -85,11 +85,14 @@ jobs:
           - target: x86_64-apple-darwin
             os: macos-15
             archive: tar.gz
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
             archive: tar.gz
-          - target: aarch64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
+            archive: tar.gz
+          - target: armv7-unknown-linux-musleabihf
+            os: ubuntu-24.04
             archive: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -113,11 +116,79 @@ jobs:
           rustup target add "$TARGET"
           rustc --version
 
+      # Linux release binaries are fully static musl builds so they run on
+      # older glibc (Raspberry Pi OS Bookworm) and on 32-bit armhf userland.
+      # Native x86_64 and aarch64 use musl-tools. armv7 is cross-compiled
+      # with the musl.cc toolchain. aws-lc-sys and vendored libdbus need a
+      # C compiler and cmake.
+      - name: Install the Linux musl toolchain
+        if: contains(matrix.target, 'linux-musl')
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Acquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools cmake
+          case "$TARGET" in
+            x86_64-unknown-linux-musl | aarch64-unknown-linux-musl)
+              command -v musl-gcc
+              musl-gcc --version
+              ;;
+            armv7-unknown-linux-musleabihf)
+              tarball="$RUNNER_TEMP/armv7l-linux-musleabihf-cross.tgz"
+              curl -fsSL -o "$tarball" https://musl.cc/armv7l-linux-musleabihf-cross.tgz
+              printf '%s  %s\n' \
+                'f49f1a15ec62364ef5e4edb4e3990c0e1d2d1a54c90153b8f3869dad63328a10' \
+                "$tarball" | sha256sum -c
+              mkdir -p "$HOME/musl-cross"
+              tar -C "$HOME/musl-cross" -xzf "$tarball"
+              "$HOME/musl-cross/armv7l-linux-musleabihf-cross/bin/armv7l-linux-musleabihf-gcc" --version
+              ;;
+            *)
+              echo "no musl toolchain setup for $TARGET" >&2
+              exit 1
+              ;;
+          esac
+
       - name: Build
         shell: bash
         run: |
           set -euo pipefail
+          case "$TARGET" in
+            x86_64-unknown-linux-musl)
+              export CC_x86_64_unknown_linux_musl=musl-gcc
+              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+              export RUSTFLAGS="-C target-feature=+crt-static"
+              ;;
+            aarch64-unknown-linux-musl)
+              export CC_aarch64_unknown_linux_musl=musl-gcc
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+              export RUSTFLAGS="-C target-feature=+crt-static"
+              ;;
+            armv7-unknown-linux-musleabihf)
+              prefix="$HOME/musl-cross/armv7l-linux-musleabihf-cross"
+              export PATH="$prefix/bin:$PATH"
+              export CC_armv7_unknown_linux_musleabihf="$prefix/bin/armv7l-linux-musleabihf-gcc"
+              export AR_armv7_unknown_linux_musleabihf="$prefix/bin/armv7l-linux-musleabihf-ar"
+              export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER="$prefix/bin/armv7l-linux-musleabihf-gcc"
+              export RUSTFLAGS="-C target-feature=+crt-static"
+              ;;
+          esac
           cargo build --release --locked --target "$TARGET"
+
+      - name: Verify the Linux musl binary is statically linked
+        if: contains(matrix.target, 'linux-musl')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/fi-token"
+          file "$bin"
+          readelf -l "$bin"
+          if readelf -l "$bin" | grep -Eq 'INTERP|Requesting program interpreter'; then
+            echo "Linux musl binary has an INTERP program header; refusing a dynamically linked release" >&2
+            exit 1
+          fi
+          printf 'static musl binary: no INTERP program header\n'
 
       - name: Package (tar.gz)
         if: matrix.archive == 'tar.gz'
@@ -173,10 +244,11 @@ jobs:
           cd assets
           expected=$(printf '%s\n' \
             "fi-token-${TAG}-aarch64-apple-darwin.tar.gz" \
-            "fi-token-${TAG}-aarch64-unknown-linux-gnu.tar.gz" \
+            "fi-token-${TAG}-aarch64-unknown-linux-musl.tar.gz" \
+            "fi-token-${TAG}-armv7-unknown-linux-musleabihf.tar.gz" \
             "fi-token-${TAG}-x86_64-apple-darwin.tar.gz" \
             "fi-token-${TAG}-x86_64-pc-windows-msvc.zip" \
-            "fi-token-${TAG}-x86_64-unknown-linux-gnu.tar.gz")
+            "fi-token-${TAG}-x86_64-unknown-linux-musl.tar.gz")
           actual=$(find . -maxdepth 1 -type f -printf "%f\n" | LC_ALL=C sort)
           if [ "$actual" != "$expected" ]; then
             printf 'unexpected assets:\n%s\n' "$actual" >&2

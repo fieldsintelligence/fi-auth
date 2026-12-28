@@ -14,7 +14,8 @@
 #                         prints the export line instead.
 #
 # Test seams (production defaults stay in force when these are unset):
-#   FI_TOKEN_OS, FI_TOKEN_ARCH, FI_TOKEN_DOWNLOAD_BASE, FI_TOKEN_LATEST_URL
+#   FI_TOKEN_OS, FI_TOKEN_ARCH, FI_TOKEN_LONG_BIT, FI_TOKEN_DOWNLOAD_BASE,
+#   FI_TOKEN_LATEST_URL
 #   FI_TOKEN_INSTALL_LIB=1  Source this file without running the installer.
 
 set -eu
@@ -71,13 +72,29 @@ detect_target() {
 	Linux)
 		case $arch in
 		x86_64 | amd64)
-			printf '%s\n' 'x86_64-unknown-linux-gnu'
+			printf '%s\n' 'x86_64-unknown-linux-musl'
 			;;
 		aarch64 | arm64)
-			printf '%s\n' 'aarch64-unknown-linux-gnu'
+			# 32-bit Raspberry Pi OS on a 64-bit kernel reports aarch64
+			# from uname -m. Userland bitness selects the armhf binary.
+			bits=$(host_long_bit)
+			case $bits in
+			32)
+				printf '%s\n' 'armv7-unknown-linux-musleabihf'
+				;;
+			64)
+				printf '%s\n' 'aarch64-unknown-linux-musl'
+				;;
+			*)
+				die "unsupported userland bitness: $bits (supported: 32, 64)"
+				;;
+			esac
+			;;
+		armv7l | armv7 | armhf)
+			printf '%s\n' 'armv7-unknown-linux-musleabihf'
 			;;
 		*)
-			die "unsupported architecture: $arch on Linux (supported: x86_64, amd64, aarch64, arm64)"
+			die "unsupported architecture: $arch on Linux (supported: x86_64, amd64, aarch64, arm64, armv7l, armv7, armhf)"
 			;;
 		esac
 		;;
@@ -100,6 +117,24 @@ host_arch() {
 		printf '%s\n' "$FI_TOKEN_ARCH"
 	else
 		uname -m
+	fi
+}
+
+# Userland pointer width. `uname -m` reports the kernel architecture, so a
+# 32-bit Raspberry Pi OS userland on a 64-bit kernel still prints aarch64.
+host_long_bit() {
+	if [ "${FI_TOKEN_LONG_BIT+set}" = set ]; then
+		if [ -z "$FI_TOKEN_LONG_BIT" ]; then
+			die "FI_TOKEN_LONG_BIT is empty"
+		fi
+		printf '%s\n' "$FI_TOKEN_LONG_BIT"
+	else
+		need_cmd getconf
+		bits=$(getconf LONG_BIT) || die "could not detect userland bitness with getconf LONG_BIT"
+		if [ -z "$bits" ]; then
+			die "could not detect userland bitness"
+		fi
+		printf '%s\n' "$bits"
 	fi
 }
 

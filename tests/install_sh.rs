@@ -30,8 +30,11 @@ fn install_sh_is_posix_sh_with_strict_mode() {
     for needle in [
         "aarch64-apple-darwin",
         "x86_64-apple-darwin",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-musl",
+        "armv7-unknown-linux-musleabihf",
+        "FI_TOKEN_LONG_BIT",
+        "getconf LONG_BIT",
         "SHA256SUMS.txt",
         "FI_TOKEN_VERSION",
         "FI_TOKEN_INSTALL_DIR",

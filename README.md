@@ -19,11 +19,15 @@ On macOS and Linux, install the latest release with:
 curl -fsSL https://fieldsintelligence.com/install/fi-token.sh | sh
 ```
 
-That script detects the OS and CPU, downloads the matching
-`fi-token-<tag>-<target>.tar.gz` from
+That script detects the OS, CPU, and Linux userland bitness, downloads
+the matching `fi-token-<tag>-<target>.tar.gz` from
 [GitHub Releases](https://github.com/fieldsintelligence/fi-token/releases),
 checks it against `SHA256SUMS.txt`, and installs `fi-token` to
-`$HOME/.local/bin`. If that directory is not on `PATH`, the installer
+`$HOME/.local/bin`. On Linux it selects a static musl build:
+`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, or
+`armv7-unknown-linux-musleabihf`. 32-bit Raspberry Pi OS (`armhf`) is
+supported, including when a 64-bit kernel reports `aarch64` from
+`uname -m`. If that directory is not on `PATH`, the installer
 appends an `export PATH=...` line to your shell profile: `$HOME/.zshrc`
 for zsh, `$HOME/.bashrc` for bash, and `$HOME/.profile` otherwise. Open a
 new terminal, or `source` that file, so the current shell can find
@@ -496,6 +500,9 @@ Linux, macOS, and Windows:
 - **macOS:** Refresh tokens use the macOS Keychain.
 - **Linux:** Refresh tokens use Secret Service (`org.freedesktop.secrets`).
   The Linux build vendors libdbus, so `libdbus-1-dev` is not required.
+  Release binaries are static musl builds for x86_64, aarch64, and
+  32-bit ARM (`armhf`), so they run on glibc and musl distros, including
+  Raspberry Pi OS Bookworm and 32-bit Raspberry Pi OS on a 64-bit kernel.
 - **Windows:** Refresh tokens use Windows Credential Manager (with automatic
   chunking when a refresh token exceeds Windows's 2,560-byte credential blob
   limit). Cache and ancestor checks reject Windows reparse points (symlinks
@@ -515,8 +522,9 @@ has archives named `fi-token-<tag>-<target>`, with `fi-token` (or
 | --- | --- | --- |
 | macOS, Apple silicon | `aarch64-apple-darwin` | `.tar.gz` |
 | macOS, Intel | `x86_64-apple-darwin` | `.tar.gz` |
-| Linux, x86_64 | `x86_64-unknown-linux-gnu` | `.tar.gz` |
-| Linux, arm64 | `aarch64-unknown-linux-gnu` | `.tar.gz` |
+| Linux, x86_64 | `x86_64-unknown-linux-musl` | `.tar.gz` |
+| Linux, arm64 | `aarch64-unknown-linux-musl` | `.tar.gz` |
+| Linux, armv7 / armhf | `armv7-unknown-linux-musleabihf` | `.tar.gz` |
 | Windows, x86_64 | `x86_64-pc-windows-msvc` | `.zip` |
 
 Check the download against `SHA256SUMS.txt` from the same release before
