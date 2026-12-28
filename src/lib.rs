@@ -21,13 +21,16 @@
 //!   and the keychain entry. `--local-only` deletes only the local state.
 //!   The cache file holds the access token, its expiry, and the ID token
 //!   when the issuer sent one. The refresh token stays in the keychain.
-//! - `--password` opens the identity provider's self-service password-change
-//!   page in the browser. The CLI never prompts for, reads, or stores a
-//!   password. After the change, run `--login --fresh` if the provider
-//!   revoked the current session.
-//! - `--mfa-register` opens the identity provider's WebAuthn enrollment page
-//!   in the browser so a YubiKey can be registered. The CLI never talks to
-//!   the key. After enrollment, run `--login --fresh` to verify 2FA.
+//! - `--password` probes the browser session with `prompt=none`, signs in
+//!   when the browser is logged out, then opens the identity provider's
+//!   self-service password-change page. The CLI never prompts for, reads, or
+//!   stores a password, and it never exchanges the probe or login code.
+//!   After the change, run `--login --fresh` if the provider revoked the
+//!   current session.
+//! - `--mfa-register` uses the same login-first probe, then opens the
+//!   identity provider's WebAuthn enrollment page so a YubiKey can be
+//!   registered. The CLI never talks to the key. After enrollment, run
+//!   `--login --fresh` to verify 2FA.
 //! - Internal preflight checks that a host resolves to a public address (or
 //!   a reachable Fields mesh address) before login or install uses it.
 //!   `--token` does not resolve a host: Goose calls it on the hot path, and

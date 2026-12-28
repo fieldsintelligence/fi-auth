@@ -8,6 +8,12 @@ use std::process::{Command, Output};
 fn bin() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-auth"));
     cmd.env_clear();
+    // Winsock needs SystemRoot; env_clear() drops it and bind() then fails
+    // with os error 10106 before the self-service command can run.
+    #[cfg(windows)]
+    if let Ok(system_root) = std::env::var("SystemRoot") {
+        cmd.env("SystemRoot", system_root);
+    }
     cmd
 }
 
@@ -160,7 +166,7 @@ fn version_flags_print_package_version() {
         assert!(out.status.success(), "{flag}");
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "fi-auth 0.4.2\n",
+            "fi-auth 0.4.3\n",
             "{flag}"
         );
         assert!(out.stderr.is_empty(), "{flag}");

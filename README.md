@@ -322,8 +322,8 @@ Running `fi-auth` with no arguments prints this help and exits 0.
 | `fi-auth --token` | Print an access token to stdout, refreshing it if needed, or fail with no token on stdout. |
 | `fi-auth --logout` | Revoke the refresh token at the issuer, open the browser to end the provider session, then delete the cached tokens and the keychain refresh token. This also signs the browser out of other FI web apps (Fields Chat). |
 | `fi-auth --logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
-| `fi-auth --password` | Open the identity provider's self-service password-change page in the browser. `fi-auth` never prompts for, reads, or stores the password. If the browser cannot be opened, the URL is printed on stderr. After the change, run `fi-auth --login --fresh` if the provider revoked the current session. |
-| `fi-auth --mfa-register` | Open the identity provider's WebAuthn enrollment page in the browser so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the URL is printed on stderr. After enrollment, run `fi-auth --login --fresh` to verify 2FA. |
+| `fi-auth --password` | Probe the browser session with `prompt=none`, sign in if the browser is logged out, then open the identity provider's self-service password-change page. `fi-auth` never prompts for, reads, or stores the password, and it never exchanges the probe or login code. If the browser cannot be opened, the loopback start URL is printed on stderr. After the change, run `fi-auth --login --fresh` if the provider revoked the current session. |
+| `fi-auth --mfa-register` | Probe the browser session with `prompt=none`, sign in if the browser is logged out, then open the identity provider's WebAuthn enrollment page so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the loopback start URL is printed on stderr. After enrollment, run `fi-auth --login --fresh` to verify 2FA. |
 | `fi-auth --install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path and `auth.args` to `--token`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
 | `fi-auth --install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-auth` path into `[auth_provider.fields].command` and `args = ["--token"]`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
 | `fi-auth --help` | Print the usage text. `-h` and `--help` do the same. Running `fi-auth` with no arguments does the same. |
@@ -385,28 +385,39 @@ logout still deletes the local state, prints
 exits 0. `fi-auth --logout --local-only` skips the issuer and the browser.
 
 `--password` never handles the password itself. It resolves a password-change
-URL, runs the same host preflight as `--login`, and opens that URL in the
-system browser (`open` on macOS, `xdg-open` on Linux, `cmd /c start` on
-Windows). An explicit `FIELDS_PASSWORD_CHANGE_URL` or `password_change_url`
-in `config.json` is used when set. Otherwise, an Authentik issuer of the
-form `<origin>/application/o/<slug>/` (trailing slash optional) maps to
+URL, runs the same host preflight as `--login`, then opens the system browser
+to `http://127.0.0.1:8765/start` (`open` on macOS, `xdg-open` on Linux,
+`cmd /c start` on Windows). That page redirects to an OIDC authorize request
+with `prompt=none`. If the browser is already signed in, the callback
+discards the authorization code and redirects to the password-change page.
+If the provider returns `login_required`, the callback redirects to a plain
+authorize request with no `prompt` and no `max_age`. After sign-in, that
+login code is also discarded and the callback redirects to the
+password-change page. An explicit `FIELDS_PASSWORD_CHANGE_URL` or
+`password_change_url` in `config.json` is used when set. Otherwise, an
+Authentik issuer of the form `<origin>/application/o/<slug>/` (trailing
+slash optional) maps to
 `<origin>/if/flow/default-password-change/`. Other identity providers need
-the override. If the browser cannot be opened, `--password` prints the URL on
-stderr. Stdout stays empty. After a successful password change, some
-providers revoke active sessions and refresh tokens; run
-`fi-auth --login --fresh` to sign in again and refresh the local tokens.
+the override. If the browser cannot be opened, `--password` prints the
+loopback start URL on stderr. Stdout stays empty. After a successful
+password change, some providers revoke active sessions and refresh tokens;
+run `fi-auth --login --fresh` to sign in again and refresh the local tokens.
 
 `--mfa-register` never talks to the YubiKey itself. WebAuthn enrollment is
 bound to the identity provider's origin, so the command resolves an
-enrollment URL, runs the same host preflight as `--login`, and opens that URL
-in the system browser. An explicit `FIELDS_MFA_REGISTER_URL` or
-`mfa_register_url` in `config.json` is used when set. Otherwise, an
-Authentik issuer of the form `<origin>/application/o/<slug>/` (trailing
-slash optional) maps to
+enrollment URL, runs the same host preflight as `--login`, and uses the same
+login-first `prompt=none` probe as `--password`. A live browser session
+redirects to the enrollment page. A logged-out browser signs in first, then
+redirects to the enrollment page. Authorization codes from the probe and
+from that sign-in are discarded and never exchanged. An explicit
+`FIELDS_MFA_REGISTER_URL` or `mfa_register_url` in `config.json` is used
+when set. Otherwise, an Authentik issuer of the form
+`<origin>/application/o/<slug>/` (trailing slash optional) maps to
 `<origin>/if/flow/default-authenticator-webauthn-setup/`. Other identity
-providers need the override. If the browser cannot be opened, `--mfa-register`
-prints the URL on stderr. Stdout stays empty. Insert and touch the YubiKey
-when the browser prompts, then run `fi-auth --login --fresh` to verify 2FA.
+providers need the override. If the browser cannot be opened,
+`--mfa-register` prints the loopback start URL on stderr. Stdout stays
+empty. Insert and touch the YubiKey when the browser prompts, then run
+`fi-auth --login --fresh` to verify 2FA.
 
 `--token` does not resolve the issuer. If a cached access token is present,
 well formed, private, and still valid for at least 60 seconds, `--token`

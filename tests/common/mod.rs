@@ -365,6 +365,106 @@ where
     })
 }
 
+/// What a simulated browser saw during a login-first self-service flow.
+pub struct SelfServiceRun {
+    pub probe_authorize: url::Url,
+    pub probe_callback_response: String,
+    /// Present when the probe returned `login_required`.
+    pub login_authorize: Option<url::Url>,
+    /// Present when the probe returned `login_required`.
+    pub login_callback_response: Option<String>,
+    /// Final `Location` after the discarded code, when the flow redirected.
+    pub target_location: Option<String>,
+}
+
+fn start_form(addr: SocketAddr, start: &url::Url) -> String {
+    let target = match start.query() {
+        Some(query) => format!("{}?{query}", start.path()),
+        None => start.path().to_string(),
+    };
+    let page = raw_get(addr, &target);
+    assert!(
+        page.starts_with("HTTP/1.1 200"),
+        "GET {target} did not serve the sign-in form:\n{page}"
+    );
+    let csrf = start
+        .query_pairs()
+        .find(|(key, _)| key == "csrf")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default();
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrf", &csrf)
+        .finish();
+    let origin = format!("http://127.0.0.1:{}", addr.port());
+    let start_response = raw_exchange(
+        addr,
+        &format!(
+            "POST /start HTTP/1.1\r\nHost: {addr}\r\nOrigin: {origin}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(
+        start_response.starts_with("HTTP/1.1 302"),
+        "{start_response}"
+    );
+    start_response
+}
+
+/// Login-first self-service browser. `probe_query` is the first callback.
+/// When that response is a 302 to an authorize URL (has `state`), `login_query`
+/// is the second callback. A 302 to a self-service page ends the flow.
+pub fn browse_self_service<P, F>(
+    start: url::Url,
+    probe_query: P,
+    login_query: F,
+) -> JoinHandle<SelfServiceRun>
+where
+    P: FnOnce(&str) -> String + Send + 'static,
+    F: FnOnce(&str) -> String + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let addr = dial(&start);
+        let start_response = start_form(addr, &start);
+        let probe_authorize: url::Url = location_of(&start_response).parse().unwrap();
+        let probe_state = state_of(&probe_authorize);
+        let probe_callback = raw_get(addr, &format!("/callback?{}", probe_query(&probe_state)));
+        if !probe_callback.starts_with("HTTP/1.1 302") {
+            return SelfServiceRun {
+                probe_authorize,
+                probe_callback_response: probe_callback,
+                login_authorize: None,
+                login_callback_response: None,
+                target_location: None,
+            };
+        }
+        let next: url::Url = location_of(&probe_callback).parse().unwrap();
+        if next.query_pairs().any(|(k, _)| k == "state") {
+            let login_state = state_of(&next);
+            let login_callback = raw_get(addr, &format!("/callback?{}", login_query(&login_state)));
+            let target_location = if login_callback.starts_with("HTTP/1.1 302") {
+                Some(location_of(&login_callback))
+            } else {
+                None
+            };
+            SelfServiceRun {
+                probe_authorize,
+                probe_callback_response: probe_callback,
+                login_authorize: Some(next),
+                login_callback_response: Some(login_callback),
+                target_location,
+            }
+        } else {
+            SelfServiceRun {
+                probe_authorize,
+                probe_callback_response: probe_callback,
+                login_authorize: None,
+                login_callback_response: None,
+                target_location: Some(next.as_str().to_string()),
+            }
+        }
+    })
+}
+
 /// Two-hop `login --fresh` browser. `probe_query` is the first callback.
 /// When that response is 302, `final_query` is the second callback.
 pub fn browse_fresh<P, F>(start: url::Url, probe_query: P, final_query: F) -> JoinHandle<BrowserRun>

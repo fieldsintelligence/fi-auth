@@ -1,6 +1,6 @@
 [package]
 name = "fi-auth"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 license = "Apache-2.0"
 description = "Fields Intelligence OIDC login and short-lived access-token printing for Goose and the grok CLI."
