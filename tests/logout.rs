@@ -460,7 +460,7 @@ fn logout_local_only_skips_remote_calls() {
 #[test]
 fn bin_help_documents_fresh_and_local_only() {
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("help")
+        .arg("--help")
         .env_clear()
         .output()
         .unwrap();
@@ -479,7 +479,7 @@ fn bin_logout_local_only_does_not_call_the_issuer_or_print_tokens() {
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .args(["logout", "--local-only"])
+        .args(["--logout", "--local-only"])
         .env_clear()
         .env("HOME", dir.path())
         .env("FI_AUTH_CACHE", &cache)
@@ -508,8 +508,8 @@ fn bin_logout_local_only_does_not_call_the_issuer_or_print_tokens() {
 #[test]
 fn bin_unknown_logout_and_login_flags_are_usage() {
     for args in [
-        ["logout", "--local-only", "--extra"],
-        ["login", "--fresh", "--extra"],
+        ["--logout", "--local-only", "--extra"],
+        ["--login", "--fresh", "--extra"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
             .args(args)

@@ -260,7 +260,7 @@ fn message_prefix_is_fi_auth() {
 
 /// Cache-path error lines and print errors.
 /// PASS: CachePathError stderr lines start `fi-auth: `; print error text
-/// says `run \`fi-auth login\`` and never the old name.
+/// says `run \`fi-auth --login\`` and never the old name.
 #[test]
 fn cache_error_lines_use_fi_auth() {
     for e in [
@@ -279,8 +279,8 @@ fn cache_error_lines_use_fi_auth() {
     }
     let t = cache::PrintError::NotLoggedIn.to_string();
     assert!(
-        t.contains("fi-auth login"),
-        "PASS needs `fi-auth login` hint; got {t:?}"
+        t.contains("fi-auth --login"),
+        "PASS needs `fi-auth --login` hint; got {t:?}"
     );
 }
 

@@ -1,4 +1,4 @@
-//! `fi-auth logout`: revoke at the issuer, end the browser session, then
+//! `fi-auth --logout`: revoke at the issuer, end the browser session, then
 //! delete the keychain entry and the cache file.
 //!
 //! `--local-only` skips the issuer and the browser. Remote failures still

@@ -1,4 +1,4 @@
-//! `fi-auth mfa register` URL resolution, browser launch, and CLI dispatch.
+//! `fi-auth --mfa-register` URL resolution, browser launch, and CLI dispatch.
 //!
 //! Fakes only: no real browser, DNS, or identity provider.
 
@@ -158,7 +158,7 @@ fn mfa_register_success_writes_guidance_only_to_stderr() {
     assert!(ok, "{stderr}");
     assert_eq!(opener.urls().len(), 1);
     assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-    assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
+    assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
     assert!(
         stderr.contains("opening your browser to register your YubiKey"),
         "{stderr}"
@@ -207,37 +207,24 @@ fn mfa_register_preflight_failure_exits_nonzero_without_browser() {
 }
 
 #[test]
-fn bin_mfa_missing_subcommand_exits_2() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("mfa")
-        .env_clear()
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("mfa requires a subcommand"), "{err}");
-    assert!(err.contains("usage: fi-auth"), "{err}");
-}
-
-#[test]
-fn bin_mfa_unknown_subcommand_exits_2() {
-    let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .args(["mfa", "list"])
-        .env_clear()
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("unknown mfa subcommand"), "{err}");
-    assert!(err.contains("usage: fi-auth"), "{err}");
+fn bin_mfa_subcommand_is_rejected() {
+    for args in [vec!["mfa"], vec!["mfa", "register"], vec!["mfa", "list"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
+            .args(&args)
+            .env_clear()
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.contains("usage: fi-auth"), "{args:?}: {err}");
+    }
 }
 
 #[test]
 fn bin_mfa_register_extra_args_exit_2() {
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .args(["mfa", "register", "--bogus"])
+        .args(["--mfa-register", "--bogus"])
         .env_clear()
         .output()
         .unwrap();
@@ -250,23 +237,23 @@ fn bin_mfa_register_extra_args_exit_2() {
 #[test]
 fn bin_help_documents_mfa_register() {
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("help")
+        .arg("--help")
         .env_clear()
         .output()
         .unwrap();
     assert!(out.status.success());
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("mfa register"), "{err}");
+    assert!(err.contains("--mfa-register"), "{err}");
     assert!(err.contains("YubiKey"), "{err}");
-    assert!(err.contains("login --fresh"), "{err}");
+    assert!(err.contains("--login --fresh"), "{err}");
 }
 
 #[test]
 fn bin_mfa_register_non_authentik_without_override_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .args(["mfa", "register"])
+        .arg("--mfa-register")
         .env_clear()
         .env("HOME", dir.path())
         .env(

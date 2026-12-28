@@ -454,7 +454,7 @@ function Invoke-FiAuthInstall {
 
         Write-Output ''
         Write-Output 'Next steps:'
-        Write-Output '  fi-auth login'
+        Write-Output '  fi-auth --login'
         Write-Output '  fi-auth --install grok'
         Write-Output '  fi-auth --install goose'
     } finally {

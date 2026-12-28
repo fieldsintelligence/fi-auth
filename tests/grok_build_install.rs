@@ -198,7 +198,7 @@ fn fresh_install_creates_config_mode_0600_with_default() {
     let sec_at = body.find("[model.fields-sec]").expect("fields-sec table");
     assert!(core_at < aux_at, "{body}");
     assert!(aux_at < sec_at, "{body}");
-    assert!(out.contains("login"), "{out}");
+    assert!(out.contains("--login"), "{out}");
     assert!(out.contains("grok"), "{out}");
 }
 
@@ -446,7 +446,7 @@ fn bin_cmd(args: &[&str]) -> Command {
 
 #[test]
 fn cli_grok_install_flags_are_documented() {
-    let help = bin_cmd(&["help"]).output().unwrap();
+    let help = bin_cmd(&["--help"]).output().unwrap();
     assert!(help.status.success());
     let usage = String::from_utf8(help.stderr).unwrap();
     assert!(usage.contains("--install grok"), "{usage}");
@@ -454,7 +454,7 @@ fn cli_grok_install_flags_are_documented() {
     assert!(usage.contains("--set-default"), "{usage}");
     assert!(
         usage.contains(
-            "usage: fi-auth [--token|--install grok|goose] [login|logout|password|mfa|help]"
+            "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]"
         ),
         "{usage}"
     );

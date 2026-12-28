@@ -1,4 +1,4 @@
-//! `fi-auth password` URL resolution, browser launch, and CLI dispatch.
+//! `fi-auth --password` URL resolution, browser launch, and CLI dispatch.
 //!
 //! Fakes only: no real browser, DNS, or identity provider.
 
@@ -160,7 +160,7 @@ fn password_success_writes_guidance_only_to_stderr() {
     let stderr = String::from_utf8(err).unwrap();
     assert!(ok, "{stderr}");
     assert_eq!(opener.urls().len(), 1);
-    assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
+    assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
     assert!(
         stderr.contains("opening your browser to change your password"),
         "{stderr}"
@@ -193,7 +193,7 @@ fn password_opener_failure_prints_fallback_url() {
 #[test]
 fn bin_password_extra_args_exit_2() {
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .args(["password", "--bogus"])
+        .args(["--password", "--bogus"])
         .env_clear()
         .output()
         .unwrap();
@@ -206,22 +206,22 @@ fn bin_password_extra_args_exit_2() {
 #[test]
 fn bin_help_documents_password() {
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("help")
+        .arg("--help")
         .env_clear()
         .output()
         .unwrap();
     assert!(out.status.success());
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("password"), "{err}");
-    assert!(err.contains("login --fresh"), "{err}");
+    assert!(err.contains("--password"), "{err}");
+    assert!(err.contains("--login --fresh"), "{err}");
 }
 
 #[test]
 fn bin_password_non_authentik_without_override_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("password")
+        .arg("--password")
         .env_clear()
         .env("HOME", dir.path())
         .env(

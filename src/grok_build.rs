@@ -259,7 +259,7 @@ pub fn install(
     }
     let _ = writeln!(out);
     let _ = writeln!(out, "Next:");
-    let _ = writeln!(out, "  1. {} login", bin.display());
+    let _ = writeln!(out, "  1. {} --login", bin.display());
     let _ = writeln!(out, "  2. Start grok.");
     Ok(dest)
 }

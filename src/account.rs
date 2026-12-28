@@ -1,8 +1,8 @@
 //! Identity-provider self-service flows opened in the system browser.
 //!
 //! `fi-auth` never prompts for, reads, or stores a password, and it never
-//! talks to a hardware security key. Commands such as `password` and
-//! `mfa register` resolve a provider URL, preflight the host, and open the
+//! talks to a hardware security key. Commands such as `--password` and
+//! `--mfa-register` resolve a provider URL, preflight the host, and open the
 //! browser. Later self-service commands can reuse [`open_self_service_flow`].
 
 use crate::config::{check_url_scheme, OidcConfig};
@@ -18,10 +18,10 @@ pub const AUTHENTIK_PASSWORD_CHANGE_PATH: &str = "/if/flow/default-password-chan
 pub const AUTHENTIK_MFA_REGISTER_PATH: &str = "/if/flow/default-authenticator-webauthn-setup/";
 
 /// Printed after the password-change page is opened or shown.
-pub const PASSWORD_CHANGE_GUIDANCE: &str = "fi-auth: if the identity provider revokes active sessions after a password change, run fi-auth login --fresh to refresh local tokens";
+pub const PASSWORD_CHANGE_GUIDANCE: &str = "fi-auth: if the identity provider revokes active sessions after a password change, run fi-auth --login --fresh to refresh local tokens";
 
 /// Printed after the WebAuthn enrollment page is opened or shown.
-pub const MFA_REGISTER_GUIDANCE: &str = "fi-auth: insert and touch your YubiKey when prompted in the browser, then verify 2FA by running fi-auth login --fresh";
+pub const MFA_REGISTER_GUIDANCE: &str = "fi-auth: insert and touch your YubiKey when prompted in the browser, then verify 2FA by running fi-auth --login --fresh";
 
 /// Resolve the password-change URL from config, or from an Authentik issuer.
 ///
@@ -123,7 +123,7 @@ pub fn open_self_service_flow(
     Ok(())
 }
 
-/// The whole `password` subcommand as `main` runs it. Messages go to `err`.
+/// The whole `--password` command as `main` runs it. Messages go to `err`.
 /// Returns true on success. Stdout is unused.
 pub fn password_command(
     cfg: &OidcConfig,
@@ -160,7 +160,7 @@ pub fn password_command(
     }
 }
 
-/// The whole `mfa register` subcommand as `main` runs it. Messages go to
+/// The whole `--mfa-register` command as `main` runs it. Messages go to
 /// `err`. Returns true on success. Stdout is unused.
 pub fn mfa_register_command(
     cfg: &OidcConfig,
@@ -172,7 +172,7 @@ pub fn mfa_register_command(
     let url = match resolve_mfa_register_url(cfg) {
         Ok(url) => url,
         Err(e) => {
-            let _ = writeln!(err, "fi-auth: mfa register failed: {e}");
+            let _ = writeln!(err, "fi-auth: mfa-register failed: {e}");
             return false;
         }
     };
@@ -191,7 +191,7 @@ pub fn mfa_register_command(
             false
         }
         Err(e) => {
-            let _ = writeln!(err, "fi-auth: mfa register failed: {e}");
+            let _ = writeln!(err, "fi-auth: mfa-register failed: {e}");
             false
         }
     }
@@ -392,7 +392,7 @@ mod tests {
             stderr.contains("opening your browser to change your password"),
             "{stderr}"
         );
-        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
         assert!(
             stderr.contains("https://idp.example/if/flow/default-password-change/"),
             "{stderr}"
@@ -421,7 +421,7 @@ mod tests {
             stderr.contains("https://idp.example/if/flow/default-password-change/"),
             "{stderr}"
         );
-        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
         assert!(
             !stderr.contains("opening your browser to change your password"),
             "{stderr}"
@@ -536,7 +536,7 @@ mod tests {
             "{stderr}"
         );
         assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
         assert!(
             stderr.contains("https://idp.example/if/flow/default-authenticator-webauthn-setup/"),
             "{stderr}"
@@ -566,7 +566,7 @@ mod tests {
             "{stderr}"
         );
         assert!(stderr.contains("touch your YubiKey"), "{stderr}");
-        assert!(stderr.contains("fi-auth login --fresh"), "{stderr}");
+        assert!(stderr.contains("fi-auth --login --fresh"), "{stderr}");
         assert!(
             !stderr.contains("opening your browser to register your YubiKey"),
             "{stderr}"

@@ -19,7 +19,7 @@ fn mode_of(path: &Path) -> u32 {
 #[test]
 fn help_does_not_document_preflight() {
     let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-        .arg("help")
+        .arg("--help")
         .env_clear()
         .output()
         .unwrap();

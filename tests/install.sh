@@ -314,7 +314,7 @@ test_local_archive_install() {
 	got=$("$bin" --version)
 	assert_contains "$got" 'linux-x86' 'installed stub runs and came from the linux x86_64 archive'
 	assert_contains "$out" "Installed fi-auth $PIN_TAG" 'prints installed version'
-	assert_contains "$out" 'fi-auth login' 'next step login'
+	assert_contains "$out" 'fi-auth --login' 'next step login'
 	assert_contains "$out" 'fi-auth --install grok' 'next step grok'
 	assert_contains "$out" 'fi-auth --install goose' 'next step goose'
 	assert_contains "$out" 'is not on PATH' 'PATH guidance when install dir is absent from PATH'

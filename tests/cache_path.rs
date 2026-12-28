@@ -166,7 +166,7 @@ fn login_relative_cache_override_issues_nothing() {
     for value in ["rel.json", ""] {
         let server = MockServer::start_idle(route(token_body()));
         let out = Command::new(env!("CARGO_BIN_EXE_fi-auth"))
-            .arg("login")
+            .arg("--login")
             .env_clear()
             .env("HOME", home.path())
             .env("XDG_CACHE_HOME", home.path().join("xdg"))
