@@ -73,11 +73,30 @@ test_os_arch_mapping() {
 	assert_eq "$(run_lib detect_target Darwin arm64)" 'aarch64-apple-darwin' 'Darwin arm64'
 	assert_eq "$(run_lib detect_target Darwin aarch64)" 'aarch64-apple-darwin' 'Darwin aarch64'
 	assert_eq "$(run_lib detect_target Darwin x86_64)" 'x86_64-apple-darwin' 'Darwin x86_64'
-	assert_eq "$(run_lib detect_target Linux x86_64)" 'x86_64-unknown-linux-gnu' 'Linux x86_64'
-	assert_eq "$(run_lib detect_target Linux amd64)" 'x86_64-unknown-linux-gnu' 'Linux amd64'
-	assert_eq "$(run_lib detect_target Linux aarch64)" 'aarch64-unknown-linux-gnu' 'Linux aarch64'
-	assert_eq "$(run_lib detect_target Linux arm64)" 'aarch64-unknown-linux-gnu' 'Linux arm64'
-	pass 'OS/arch mapping for the four supported targets'
+	assert_eq "$(run_lib detect_target Linux x86_64)" 'x86_64-unknown-linux-musl' 'Linux x86_64'
+	assert_eq "$(run_lib detect_target Linux amd64)" 'x86_64-unknown-linux-musl' 'Linux amd64'
+	assert_eq "$(FI_TOKEN_LONG_BIT=64 run_lib detect_target Linux aarch64)" 'aarch64-unknown-linux-musl' 'Linux aarch64 64-bit userland'
+	assert_eq "$(FI_TOKEN_LONG_BIT=64 run_lib detect_target Linux arm64)" 'aarch64-unknown-linux-musl' 'Linux arm64 64-bit userland'
+	assert_eq "$(FI_TOKEN_LONG_BIT=32 run_lib detect_target Linux aarch64)" 'armv7-unknown-linux-musleabihf' 'Linux aarch64 32-bit userland'
+	assert_eq "$(FI_TOKEN_LONG_BIT=32 run_lib detect_target Linux arm64)" 'armv7-unknown-linux-musleabihf' 'Linux arm64 32-bit userland'
+	assert_eq "$(run_lib detect_target Linux armv7l)" 'armv7-unknown-linux-musleabihf' 'Linux armv7l'
+	assert_eq "$(run_lib detect_target Linux armv7)" 'armv7-unknown-linux-musleabihf' 'Linux armv7'
+	assert_eq "$(run_lib detect_target Linux armhf)" 'armv7-unknown-linux-musleabihf' 'Linux armhf'
+	pass 'OS/arch mapping for the supported Linux musl and macOS targets'
+}
+
+test_linux_userland_bitness() {
+	assert_eq "$(FI_TOKEN_LONG_BIT=32 run_lib host_long_bit)" '32' 'FI_TOKEN_LONG_BIT seam'
+	assert_eq "$(FI_TOKEN_LONG_BIT=64 run_lib host_long_bit)" '64' 'FI_TOKEN_LONG_BIT 64'
+	if err=$(FI_TOKEN_LONG_BIT='' run_lib host_long_bit 2>&1); then
+		fail 'empty FI_TOKEN_LONG_BIT should fail'
+	fi
+	assert_contains "$err" 'FI_TOKEN_LONG_BIT is empty' 'empty LONG_BIT message'
+	if err=$(FI_TOKEN_LONG_BIT=16 run_lib detect_target Linux aarch64 2>&1); then
+		fail 'unsupported LONG_BIT should fail'
+	fi
+	assert_contains "$err" 'unsupported userland bitness' 'unsupported LONG_BIT message'
+	pass 'Linux userland bitness detection and 32-bit aarch64 mapping'
 }
 
 test_unsupported_os_arch() {
@@ -157,7 +176,7 @@ test_version_pinning_and_invalid() {
 
 # ---------------------------------------------------------------- fixtures
 
-TARGET_LINUX_X86='x86_64-unknown-linux-gnu'
+TARGET_LINUX_X86='x86_64-unknown-linux-musl'
 PIN_TAG='v0.2.0'
 ARCHIVE_NAME="fi-token-${PIN_TAG}-${TARGET_LINUX_X86}.tar.gz"
 
@@ -194,8 +213,9 @@ setup_release_tree() {
 	mkdir -p "$release_root"
 	make_stub_archive "$release_root" "$PIN_TAG" aarch64-apple-darwin 'darwin-arm'
 	make_stub_archive "$release_root" "$PIN_TAG" x86_64-apple-darwin 'darwin-x86'
-	make_stub_archive "$release_root" "$PIN_TAG" x86_64-unknown-linux-gnu 'linux-x86'
-	make_stub_archive "$release_root" "$PIN_TAG" aarch64-unknown-linux-gnu 'linux-arm'
+	make_stub_archive "$release_root" "$PIN_TAG" x86_64-unknown-linux-musl 'linux-x86'
+	make_stub_archive "$release_root" "$PIN_TAG" aarch64-unknown-linux-musl 'linux-arm'
+	make_stub_archive "$release_root" "$PIN_TAG" armv7-unknown-linux-musleabihf 'linux-armv7'
 	write_sums "$release_root"
 	DOWNLOAD_BASE="file://$WORKDIR/releases/download"
 }
@@ -305,7 +325,7 @@ test_local_archive_install() {
 		fail 'installer should append the PATH export to ~/.zshrc'
 
 	# Atomic replace: a second install overwrites the binary and leaves no temp file.
-	make_stub_archive "$WORKDIR/releases/download/$PIN_TAG" "$PIN_TAG" x86_64-unknown-linux-gnu 'linux-x86-replaced'
+	make_stub_archive "$WORKDIR/releases/download/$PIN_TAG" "$PIN_TAG" x86_64-unknown-linux-musl 'linux-x86-replaced'
 	write_sums "$WORKDIR/releases/download/$PIN_TAG"
 	HOME="$home" \
 		PATH="$install_dir:/usr/bin:/bin" \
@@ -568,22 +588,37 @@ test_mapping_selects_archive() {
 		os=$1
 		arch=$2
 		marker=$3
-		dir="$WORKDIR/map-$os-$arch"
-		HOME="$home" \
-			PATH="/usr/bin:/bin" \
-			FI_TOKEN_VERSION="$PIN_TAG" \
-			FI_TOKEN_OS="$os" \
-			FI_TOKEN_ARCH="$arch" \
-			FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
-			FI_TOKEN_INSTALL_DIR="$dir" \
-			sh "$INSTALL_SH" >/dev/null
+		long_bit=${4:-}
+		dir="$WORKDIR/map-$os-$arch-$marker"
+		if [ -n "$long_bit" ]; then
+			HOME="$home" \
+				PATH="/usr/bin:/bin" \
+				FI_TOKEN_VERSION="$PIN_TAG" \
+				FI_TOKEN_OS="$os" \
+				FI_TOKEN_ARCH="$arch" \
+				FI_TOKEN_LONG_BIT="$long_bit" \
+				FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+				FI_TOKEN_INSTALL_DIR="$dir" \
+				sh "$INSTALL_SH" >/dev/null
+		else
+			HOME="$home" \
+				PATH="/usr/bin:/bin" \
+				FI_TOKEN_VERSION="$PIN_TAG" \
+				FI_TOKEN_OS="$os" \
+				FI_TOKEN_ARCH="$arch" \
+				FI_TOKEN_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+				FI_TOKEN_INSTALL_DIR="$dir" \
+				sh "$INSTALL_SH" >/dev/null
+		fi
 		got=$("$dir/fi-token")
-		assert_contains "$got" "$marker" "archive selected for $os $arch"
+		assert_contains "$got" "$marker" "archive selected for $os $arch ${long_bit:+LONG_BIT=$long_bit}"
 	}
 	check_one Darwin arm64 darwin-arm
 	check_one Darwin x86_64 darwin-x86
 	check_one Linux x86_64 linux-x86
-	check_one Linux aarch64 linux-arm
+	check_one Linux aarch64 linux-arm 64
+	check_one Linux aarch64 linux-armv7 32
+	check_one Linux armv7l linux-armv7
 	pass 'full install uses the archive that matches OS/arch mapping'
 }
 
@@ -690,6 +725,7 @@ test_script_header() {
 
 test_script_header
 test_os_arch_mapping
+test_linux_userland_bitness
 test_unsupported_os_arch
 test_parse_release_tag
 test_version_pinning_and_invalid

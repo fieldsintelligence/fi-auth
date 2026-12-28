@@ -6,11 +6,12 @@
 use std::path::PathBuf;
 
 const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
-const TARGETS: [&str; 5] = [
+const TARGETS: [&str; 6] = [
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
-    "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "armv7-unknown-linux-musleabihf",
     "x86_64-pc-windows-msvc",
 ];
 
@@ -207,18 +208,20 @@ fn actions_are_pinned_and_limited_to_first_party() {
         .any(|u| u.starts_with("actions/download-artifact@")));
 }
 
-/// PASS: the build matrix names all five targets on the expected runners,
-/// builds with --locked, and checks out the resolved tag without credentials.
+/// PASS: the build matrix names all six targets on the expected runners,
+/// builds with --locked, checks out the resolved tag without credentials,
+/// and verifies Linux musl binaries have no INTERP program header.
 #[test]
-fn build_matrix_covers_five_targets() {
+fn build_matrix_covers_six_targets() {
     let wf = release();
     let js = jobs(&wf);
     let build = job(&js, "build").join("\n");
     for (target, os) in [
         ("aarch64-apple-darwin", "macos-15"),
         ("x86_64-apple-darwin", "macos-15"),
-        ("x86_64-unknown-linux-gnu", "ubuntu-latest"),
-        ("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm"),
+        ("x86_64-unknown-linux-musl", "ubuntu-24.04"),
+        ("aarch64-unknown-linux-musl", "ubuntu-24.04-arm"),
+        ("armv7-unknown-linux-musleabihf", "ubuntu-24.04"),
         ("x86_64-pc-windows-msvc", "windows-latest"),
     ] {
         let needle = format!("- target: {target}\n            os: {os}");
@@ -234,12 +237,32 @@ fn build_matrix_covers_five_targets() {
     assert_eq!(
         listed,
         TARGETS.len(),
-        "PASS needs exactly five matrix targets"
+        "PASS needs exactly six matrix targets"
     );
     assert!(build.contains("cargo build --release --locked --target"));
     assert!(build.contains("rustup target add"));
     assert!(build.contains("persist-credentials: false"));
     assert!(build.contains("ref: ${{ needs.resolve-tag.outputs.tag }}"));
+    assert!(
+        !build.contains("linux-gnu"),
+        "PASS needs Linux release targets to be musl, not gnu"
+    );
+    for needle in [
+        "musl-tools",
+        "musl-gcc",
+        "target-feature=+crt-static",
+        "readelf -l",
+        "INTERP",
+        "armv7l-linux-musleabihf-gcc",
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER",
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER",
+        "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER",
+    ] {
+        assert!(
+            build.contains(needle),
+            "PASS needs Linux musl build setup {needle}"
+        );
+    }
 }
 
 /// PASS: archives are named `fi-token-${TAG}-<target>` (.tar.gz, .zip on
@@ -293,6 +316,12 @@ fn binstall_metadata_matches_the_release_archives() {
         "[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]",
         "pkg-url = \"{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip\"",
         "pkg-fmt = \"zip\"",
+        "[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]",
+        "x86_64-unknown-linux-musl.tar.gz",
+        "[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]",
+        "aarch64-unknown-linux-musl.tar.gz",
+        "[package.metadata.binstall.overrides.armv7-unknown-linux-gnueabihf]",
+        "armv7-unknown-linux-musleabihf.tar.gz",
     ] {
         assert!(
             section.contains(needle),
