@@ -317,6 +317,7 @@ test_local_archive_install() {
 	assert_contains "$out" 'fi-auth --login' 'next step login'
 	assert_contains "$out" 'fi-auth --install grok' 'next step grok'
 	assert_contains "$out" 'fi-auth --install goose' 'next step goose'
+	assert_next_steps_lead "$out" '  source ~/.zshrc' 'fresh install with PATH miss'
 	assert_contains "$out" 'is not on PATH' 'PATH guidance when install dir is absent from PATH'
 	assert_contains "$out" "$home/.zshrc" 'zsh rc file guidance'
 	assert_contains "$out" "source $home/.zshrc" 'tells the user how to reload the rc file'
@@ -344,6 +345,8 @@ test_local_archive_install() {
 	assert_eq "$leftover" '' 'no leftover install temp file'
 	reout=$(cat "$WORKDIR/reinstall.out")
 	assert_not_contains "$reout" 'is not on PATH' 'no PATH guidance when install dir is already on PATH'
+	assert_eq "$(next_step_line "$reout" 1)" '  fi-auth --login' 'reinstall on PATH starts Next steps with login'
+	assert_not_contains "$(next_step_line "$reout" 1)" 'source ' 'reinstall on PATH does not lead Next steps with source'
 	pass 'local archive install, 0755 mode, atomic replace, execution, and PATH guidance'
 }
 
@@ -378,6 +381,31 @@ count_export_lines() {
 	grep -Fxc "$export_line" "$rc_file" || true
 }
 
+next_step_line() {
+	out=$1
+	n=$2
+	printf '%s\n' "$out" | awk -v n="$n" '
+		$0 == "Next steps:" { grab = 1; i = 0; next }
+		grab {
+			i++
+			if (i == n) {
+				print
+				exit
+			}
+		}
+	'
+}
+
+assert_next_steps_lead() {
+	out=$1
+	want_first=$2
+	msg=$3
+	assert_eq "$(next_step_line "$out" 1)" "$want_first" "$msg first Next steps line"
+	assert_eq "$(next_step_line "$out" 2)" '  fi-auth --login' "$msg login follows the PATH step"
+	assert_eq "$(next_step_line "$out" 3)" '  fi-auth --install grok' "$msg grok follows login"
+	assert_eq "$(next_step_line "$out" 4)" '  fi-auth --install goose' "$msg goose follows grok"
+}
+
 test_path_auto_appends_shell_rc_files() {
 	setup_release_tree
 	export_for() {
@@ -398,6 +426,7 @@ test_path_auto_appends_shell_rc_files() {
 	assert_contains "$out" "$home/.zshrc" 'zsh install names ~/.zshrc'
 	assert_contains "$out" "source $home/.zshrc" 'zsh install tells the user to source ~/.zshrc'
 	assert_contains "$out" 'open a new terminal' 'zsh install mentions a new terminal'
+	assert_next_steps_lead "$out" '  source ~/.zshrc' 'zsh PATH miss'
 
 	# bash, missing ~/.bashrc
 	home="$WORKDIR/home-path-bash"
@@ -411,6 +440,7 @@ test_path_auto_appends_shell_rc_files() {
 	assert_eq "$(count_export_lines "$home/.bashrc" "$export_line")" '1' 'bash rc contains one PATH export'
 	assert_contains "$out" "$home/.bashrc" 'bash install names ~/.bashrc'
 	assert_contains "$out" "source $home/.bashrc" 'bash install tells the user to source ~/.bashrc'
+	assert_next_steps_lead "$out" '  source ~/.bashrc' 'bash PATH miss'
 
 	# other shells, missing ~/.profile
 	home="$WORKDIR/home-path-profile"
@@ -424,6 +454,7 @@ test_path_auto_appends_shell_rc_files() {
 	assert_eq "$(count_export_lines "$home/.profile" "$export_line")" '1' 'profile contains one PATH export'
 	assert_contains "$out" "$home/.profile" 'sh install names ~/.profile'
 	assert_contains "$out" "source $home/.profile" 'sh install tells the user to source ~/.profile'
+	assert_next_steps_lead "$out" '  source ~/.profile' 'sh PATH miss'
 
 	# default install dir uses the $HOME/.local/bin form
 	home="$WORKDIR/home-path-default"
@@ -482,6 +513,7 @@ test_path_append_is_idempotent() {
 	assert_contains "$out" "$home/.bashrc" 'second install names the rc file'
 	assert_contains "$out" "source $home/.bashrc" 'second install tells the user to source the rc file'
 	assert_contains "$out" "$export_line" 'second install prints the export line for the current shell'
+	assert_next_steps_lead "$out" '  source ~/.bashrc' 'idempotent install with PATH miss'
 	pass 'running the installer twice does not duplicate the PATH export'
 }
 
@@ -501,6 +533,7 @@ test_path_no_modify_opt_out() {
 	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'opt-out prints the manual export line'
 	assert_contains "$out" "append that line to $home/.zshrc" 'opt-out prints persist instructions'
 	assert_not_contains "$out" 'Added ' 'opt-out does not claim to have updated the rc file'
+	assert_next_steps_lead "$out" "  export PATH=\"$install_dir:\$PATH\"" 'opt-out PATH miss'
 
 	# Missing rc file is not created.
 	home="$WORKDIR/home-path-optout-missing"
@@ -527,6 +560,8 @@ test_path_already_on_path_does_not_modify_rc() {
 	after=$(cat "$home/.zshrc")
 	assert_eq "$after" "$before" 'rc file is unchanged when install dir is already on PATH'
 	assert_not_contains "$out" 'is not on PATH' 'no PATH guidance when install dir is already on PATH'
+	assert_eq "$(next_step_line "$out" 1)" '  fi-auth --login' 'PATH already set starts Next steps with login'
+	assert_not_contains "$out" 'source ~/.zshrc' 'PATH already set does not ask to source the rc file under Next steps'
 
 	home="$WORKDIR/home-path-present-missing-rc"
 	mkdir -p "$home"
@@ -553,6 +588,7 @@ test_path_write_failure_falls_back() {
 	assert_contains "$out" 'warning:' 'unwritable rc file prints a warning'
 	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'unwritable rc file falls back to manual instructions'
 	assert_contains "$out" "$home/.zshrc" 'fallback still names the rc file'
+	assert_next_steps_lead "$out" "  export PATH=\"$install_dir:\$PATH\"" 'unwritable rc PATH miss'
 	pass 'unwritable rc file warns and falls back to manual PATH instructions'
 }
 
@@ -577,7 +613,72 @@ test_path_home_unset_falls_back() {
 	[ -x "$install_dir/fi-auth" ] || fail 'binary should still be installed when HOME is unset'
 	assert_contains "$out" 'warning:' 'unset HOME prints a warning'
 	assert_contains "$out" "export PATH=\"$install_dir:\$PATH\"" 'unset HOME falls back to manual instructions'
+	assert_next_steps_lead "$out" "  export PATH=\"$install_dir:\$PATH\"" 'unset HOME PATH miss'
 	pass 'unset HOME warns and falls back to manual PATH instructions'
+}
+
+test_next_steps_path_cases() {
+	setup_release_tree
+
+	# 1. install dir not on PATH, and the installer writes the export to the rc file.
+	home="$WORKDIR/home-next-write"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/next-write-bin"
+	out=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin")
+	assert_next_steps_lead "$out" '  source ~/.zshrc' 'rc write'
+
+	# 2. install dir not on PATH, and the export is already in the rc file.
+	out=$(run_install "$home" "$install_dir" /bin/zsh "/usr/bin:/bin")
+	assert_contains "$out" 'already contains' 'second install sees the existing export'
+	assert_next_steps_lead "$out" '  source ~/.zshrc' 'rc already configured'
+
+	# 3. install dir not on PATH, and the rc file is left unchanged.
+	home="$WORKDIR/home-next-optout"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/next-optout-bin"
+	out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin" FI_AUTH_NO_MODIFY_PATH=1)
+	assert_next_steps_lead "$out" "  export PATH=\"$install_dir:\$PATH\"" 'opt-out'
+
+	home="$WORKDIR/home-next-unwritable"
+	mkdir -p "$home/.bashrc"
+	install_dir="$WORKDIR/next-unwritable-bin"
+	if out=$(run_install "$home" "$install_dir" /bin/bash "/usr/bin:/bin" 2>&1); then
+		:
+	else
+		fail 'install should succeed when the rc file cannot be written'
+	fi
+	assert_next_steps_lead "$out" "  export PATH=\"$install_dir:\$PATH\"" 'unwritable rc'
+
+	install_dir="$WORKDIR/next-nohome-bin"
+	if out=$(
+		env -u HOME \
+			PATH="/usr/bin:/bin" \
+			SHELL="/bin/zsh" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
+			sh "$INSTALL_SH" 2>&1
+	); then
+		:
+	else
+		fail 'install should succeed when HOME is unset and FI_AUTH_INSTALL_DIR is set'
+	fi
+	assert_next_steps_lead "$out" "  export PATH=\"$install_dir:\$PATH\"" 'unset HOME'
+
+	# 4. install dir already on PATH: Next steps is unchanged.
+	home="$WORKDIR/home-next-onpath"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/next-onpath-bin"
+	mkdir -p "$install_dir"
+	out=$(run_install "$home" "$install_dir" /bin/zsh "$install_dir:/usr/bin:/bin")
+	assert_eq "$(next_step_line "$out" 1)" '  fi-auth --login' 'on PATH starts with login'
+	assert_eq "$(next_step_line "$out" 2)" '  fi-auth --install grok' 'on PATH grok follows login'
+	assert_eq "$(next_step_line "$out" 3)" '  fi-auth --install goose' 'on PATH goose follows grok'
+	assert_eq "$(next_step_line "$out" 4)" '' 'on PATH Next steps has no extra line'
+	assert_not_contains "$out" 'source ~/.zshrc' 'on PATH does not add a source step'
+	pass 'Next steps leads with source or export PATH only when the install dir is missing from PATH'
 }
 
 test_mapping_selects_archive() {
@@ -742,5 +843,6 @@ test_path_no_modify_opt_out
 test_path_already_on_path_does_not_modify_rc
 test_path_write_failure_falls_back
 test_path_home_unset_falls_back
+test_next_steps_path_cases
 
 printf 'all install.sh tests passed\n'
