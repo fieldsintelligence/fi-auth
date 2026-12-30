@@ -44,11 +44,8 @@ fn attestation_without_a_git_commit_is_rejected() {
         .as_str()
         .unwrap()
         .to_string();
-    let payload = base64::Engine::decode(
-        &base64::engine::general_purpose::STANDARD,
-        payload_b64,
-    )
-    .unwrap();
+    let payload =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload_b64).unwrap();
     let mut statement: serde_json::Value = serde_json::from_slice(&payload).unwrap();
     statement["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]
         .as_object_mut()

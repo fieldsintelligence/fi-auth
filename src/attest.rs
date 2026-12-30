@@ -67,8 +67,7 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<Str
         .ok_or_else(|| mismatch_message(tag))?;
     let payload = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload_b64)
         .map_err(|_| mismatch_message(tag))?;
-    let statement: Value =
-        serde_json::from_slice(&payload).map_err(|_| mismatch_message(tag))?;
+    let statement: Value = serde_json::from_slice(&payload).map_err(|_| mismatch_message(tag))?;
     if statement.get("predicateType").and_then(Value::as_str) != Some(PREDICATE) {
         return Err(mismatch_message(tag));
     }
