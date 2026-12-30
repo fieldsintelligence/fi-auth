@@ -29,6 +29,7 @@ struct FakeHost {
     old_binary_bytes: Vec<u8>,
     attest_error: Option<String>,
     verified_tag: RefCell<Option<String>>,
+    #[cfg(unix)]
     fetch_dir_mode: Cell<Option<u32>>,
 }
 
@@ -55,6 +56,7 @@ impl FakeHost {
             old_binary_bytes: b"old-binary".to_vec(),
             attest_error: None,
             verified_tag: RefCell::new(None),
+            #[cfg(unix)]
             fetch_dir_mode: Cell::new(None),
         }
     }

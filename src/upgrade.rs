@@ -635,15 +635,21 @@ fn download_one_hop_reqwest(url: &str, max_bytes: u64) -> Result<DownloadHop, St
 }
 
 fn private_tempdir() -> Result<tempfile::TempDir, String> {
-    let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let mut builder = tempfile::Builder::new();
         builder.permissions(std::fs::Permissions::from_mode(0o700));
+        builder
+            .tempdir()
+            .map_err(|e| format!("cannot create temp dir: {e}"))
     }
-    builder
-        .tempdir()
-        .map_err(|e| format!("cannot create temp dir: {e}"))
+    #[cfg(not(unix))]
+    {
+        tempfile::Builder::new()
+            .tempdir()
+            .map_err(|e| format!("cannot create temp dir: {e}"))
+    }
 }
 
 fn installed_version_matches_tag(version_line: &str, tag: &str) -> bool {
