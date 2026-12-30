@@ -4,7 +4,7 @@
 //! when this binary is already that version, refuses a downgrade unless
 //! `--allow-downgrade` is set, refuses cargo installs, verifies the GitHub
 //! attestation for `SHA256SUMS.txt`, downloads the platform archive once,
-//! and otherwise downloads the tag-pinned installer over HTTPS to a temp
+//! and otherwise downloads the installer at the attested commit SHA over HTTPS to a temp
 //! file and runs it with `FI_AUTH_INSTALL_DIR` set to this executable's
 //! directory and `FI_AUTH_ARCHIVE` / `FI_AUTH_SUMS` set to the verified
 //! local files. `--force` reinstalls when the latest release is the same
@@ -36,6 +36,8 @@ pub const MAX_ATTESTATION_BYTES: u64 = 2 * 1024 * 1024;
 pub struct VerifiedRelease {
     pub archive: PathBuf,
     pub sums: PathBuf,
+    /// Commit SHA from the verified SLSA provenance of `SHA256SUMS.txt`.
+    pub commit: String,
 }
 
 const CARGO_REFUSAL: &str = "installed by cargo; run: cargo install fi-auth --force";
@@ -93,6 +95,7 @@ impl UpgradeHost for SystemHost {
         Ok(VerifiedRelease {
             archive: files.archive,
             sums: files.sums,
+            commit: files.commit,
         })
     }
 
@@ -130,14 +133,30 @@ pub fn installer_url(tag: &str) -> Result<String, String> {
     if !valid_release_tag(tag) {
         return Err(format!("latest release tag is invalid: {tag}"));
     }
+    installer_raw_url(tag)
+}
+
+/// Installer URL pinned to the attested commit SHA, not a mutable ref.
+pub fn installer_url_at_commit(commit: &str) -> Result<String, String> {
+    if !valid_git_commit(commit) {
+        return Err(format!("attested commit is invalid: {commit}"));
+    }
+    installer_raw_url(&commit.to_ascii_lowercase())
+}
+
+fn installer_raw_url(rev: &str) -> Result<String, String> {
     let script = if cfg!(windows) {
         "install.ps1"
     } else {
         "install.sh"
     };
     Ok(format!(
-        "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/{tag}/{script}"
+        "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/{rev}/{script}"
     ))
+}
+
+fn valid_git_commit(commit: &str) -> bool {
+    commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// True when `raw` is an https URL on the upgrade download allow-list.
@@ -326,7 +345,7 @@ fn run_inner(
     let tmp = private_tempdir()?;
     let verified = host.verify_release(&latest_tag, tmp.path())?;
 
-    let url = installer_url(&latest_tag)?;
+    let url = installer_url_at_commit(&verified.commit)?;
     allowed_upgrade_url(&url)?;
 
     let script_name = if cfg!(windows) {

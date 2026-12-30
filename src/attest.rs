@@ -23,10 +23,14 @@ const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 pub struct ReleaseFiles {
     pub archive: PathBuf,
     pub sums: PathBuf,
+    /// Commit SHA from the verified SLSA provenance.
+    pub commit: String,
 }
 
 /// Verify a GitHub attestations API response for `sums` and release `tag`.
-pub fn verify_sums_attestation(sums: &[u8], api_json: &[u8], tag: &str) -> Result<(), String> {
+///
+/// On success, returns the git commit SHA named by the SLSA provenance.
+pub fn verify_sums_attestation(sums: &[u8], api_json: &[u8], tag: &str) -> Result<String, String> {
     let parsed: Value = serde_json::from_slice(api_json).map_err(|_| api_error_message(tag))?;
     let Some(attestations) = parsed.get("attestations").and_then(Value::as_array) else {
         return Err(api_error_message(tag));
@@ -38,14 +42,14 @@ pub fn verify_sums_attestation(sums: &[u8], api_json: &[u8], tag: &str) -> Resul
     let mut last_err = "release attestation is missing or mismatched".to_string();
     for attestation in attestations {
         match check_attestation(attestation, &digest, tag) {
-            Ok(()) => return Ok(()),
+            Ok(commit) => return Ok(commit),
             Err(err) => last_err = err,
         }
     }
     Err(last_err)
 }
 
-fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<(), String> {
+fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<String, String> {
     let bundle = attestation
         .get("bundle")
         .filter(|value| !value.is_null())
@@ -103,21 +107,31 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<(),
             return Err("release attestation is missing or mismatched".into());
         }
     }
-    if let Some(deps) = statement
+    let deps = statement
         .pointer("/predicate/buildDefinition/resolvedDependencies")
         .and_then(Value::as_array)
-    {
-        let want = format!("git+{REPO_URL}@{want_ref}");
-        let matched = deps.iter().any(|dep| {
-            dep.get("uri")
-                .and_then(Value::as_str)
-                .is_some_and(|uri| uri == want)
-        });
-        if !deps.is_empty() && !matched {
-            return Err("release attestation is missing or mismatched".into());
+        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+    let want = format!("git+{REPO_URL}@{want_ref}");
+    let commit = deps.iter().find_map(|dep| {
+        let uri = dep.get("uri").and_then(Value::as_str)?;
+        if uri != want {
+            return None;
         }
+        dep.pointer("/digest/gitCommit")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let Some(commit) = commit else {
+        return Err("release attestation is missing or mismatched".into());
+    };
+    if !valid_git_commit(&commit) {
+        return Err("release attestation is missing or mismatched".into());
     }
-    Ok(())
+    Ok(commit.to_ascii_lowercase())
+}
+
+fn valid_git_commit(commit: &str) -> bool {
+    commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn repository_matches(claim: &str) -> bool {
@@ -137,7 +151,7 @@ pub fn verify_release_downloads(
     let digest = hex_sha256(&sums);
     let api = format!("https://api.github.com/repos/{REPO}/attestations/sha256:{digest}");
     let body = fetch_attestation(&api, tag)?;
-    verify_sums_attestation(&sums, &body, tag)?;
+    let commit = verify_sums_attestation(&sums, &body, tag)?;
     let archive =
         crate::upgrade::download_allowed(&archive_url, crate::upgrade::MAX_ARCHIVE_BYTES)?;
     if !checksum_lists_archive(&sums, archive_name, &archive) {
@@ -152,6 +166,7 @@ pub fn verify_release_downloads(
     Ok(ReleaseFiles {
         archive: archive_path,
         sums: sums_path,
+        commit,
     })
 }
 

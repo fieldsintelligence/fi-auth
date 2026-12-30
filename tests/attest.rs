@@ -31,6 +31,44 @@ fn matching_sums_attestation_is_accepted() {
 }
 
 #[test]
+fn matching_attestation_returns_the_provenance_commit() {
+    let commit =
+        fi_auth::attest::verify_sums_attestation(&sums(), &api("success.json"), "v0.5.1").unwrap();
+    assert_eq!(commit, "4b522d46a254f9ce1992d77b581ad7f41a00c016");
+}
+
+#[test]
+fn attestation_without_a_git_commit_is_rejected() {
+    let mut api: serde_json::Value = serde_json::from_slice(&api("success.json")).unwrap();
+    let payload_b64 = api["attestations"][0]["bundle"]["dsseEnvelope"]["payload"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let payload = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        payload_b64,
+    )
+    .unwrap();
+    let mut statement: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+    statement["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("gitCommit");
+    let rewritten = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        serde_json::to_vec(&statement).unwrap(),
+    );
+    api["attestations"][0]["bundle"]["dsseEnvelope"]["payload"] = rewritten.into();
+    let err = fi_auth::attest::verify_sums_attestation(
+        &sums(),
+        &serde_json::to_vec(&api).unwrap(),
+        "v0.5.1",
+    )
+    .unwrap_err();
+    assert!(!err.is_empty(), "{err}");
+}
+
+#[test]
 fn missing_attestation_is_rejected() {
     let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("missing.json"), "v0.5.1")
         .unwrap_err();

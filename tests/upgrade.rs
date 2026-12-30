@@ -33,6 +33,7 @@ struct FakeHost {
     old_binary_bytes: Vec<u8>,
     attest_error: Option<String>,
     verified_tag: RefCell<Option<String>>,
+    attested_commit: String,
     #[cfg(unix)]
     fetch_dir_mode: Cell<Option<u32>>,
 }
@@ -62,6 +63,7 @@ impl FakeHost {
             old_binary_bytes: b"old-binary".to_vec(),
             attest_error: None,
             verified_tag: RefCell::new(None),
+            attested_commit: "4b522d46a254f9ce1992d77b581ad7f41a00c016".into(),
             #[cfg(unix)]
             fetch_dir_mode: Cell::new(None),
         }
@@ -118,7 +120,11 @@ impl UpgradeHost for FakeHost {
         let sums = dest_dir.join("SHA256SUMS.txt");
         std::fs::write(&archive, b"archive").map_err(|e| e.to_string())?;
         std::fs::write(&sums, b"sums").map_err(|e| e.to_string())?;
-        Ok(upgrade::VerifiedRelease { archive, sums })
+        Ok(upgrade::VerifiedRelease {
+            archive,
+            sums,
+            commit: self.attested_commit.clone(),
+        })
     }
 
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String> {
@@ -205,6 +211,44 @@ fn production_urls_are_https() {
     assert!(installer_url("main").is_err());
     assert!(!url.contains("fieldsintelligence.com"));
     assert!(!url.contains("/main/"));
+}
+
+#[test]
+fn installer_url_at_commit_uses_the_attested_sha_not_a_tag() {
+    let sha = "4b522d46a254f9ce1992d77b581ad7f41a00c016";
+    let url = upgrade::installer_url_at_commit(sha).unwrap();
+    if cfg!(windows) {
+        assert_eq!(
+            url,
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/4b522d46a254f9ce1992d77b581ad7f41a00c016/install.ps1"
+        );
+    } else {
+        assert_eq!(
+            url,
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/4b522d46a254f9ce1992d77b581ad7f41a00c016/install.sh"
+        );
+    }
+    assert!(upgrade::installer_url_at_commit("v0.5.1").is_err());
+    assert!(upgrade::installer_url_at_commit("main").is_err());
+    assert!(upgrade::installer_url_at_commit("4b522d4").is_err());
+}
+
+#[test]
+fn upgrade_fetches_the_installer_from_the_attested_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = FakeHost::outdated(dir.path());
+    let (code, _stdout, stderr) = run_upgrade(&host, false);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let url = host.fetched_url.borrow().clone().expect("installer url");
+    assert_eq!(
+        url,
+        upgrade::installer_url_at_commit(&host.attested_commit).unwrap()
+    );
+    assert!(
+        !url.contains("/v0.4.9/"),
+        "installer must not be fetched by tag: {url}"
+    );
+    assert!(!url.contains("/main/"), "{url}");
 }
 
 #[test]
@@ -369,7 +413,11 @@ fn force_reinstalls_when_already_up_to_date() {
     assert!(host.ran_installer.get());
     assert_eq!(
         host.fetched_url.borrow().as_deref(),
-        Some(installer_url("v0.4.9").unwrap().as_str())
+        Some(
+            upgrade::installer_url_at_commit(&host.attested_commit)
+                .unwrap()
+                .as_str()
+        )
     );
     assert_eq!(host.verified_tag.borrow().as_deref(), Some("v0.4.9"));
     #[cfg(unix)]
