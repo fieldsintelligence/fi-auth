@@ -46,9 +46,10 @@
 //!   other grok-build settings.
 //! - `--upgrade` updates this binary in place by running the official
 //!   installer against the directory of the running executable. It skips
-//!   the reinstall when already on the latest release, refuses cargo
-//!   installs, and does not touch provider files or tokens.
-//!   `--upgrade --force` reinstalls even when already up to date.
+//!   the reinstall when already on the latest release, refuses a downgrade
+//!   unless `--force` is set, refuses cargo installs, and does not touch
+//!   provider files or tokens. `--upgrade --force` reinstalls even when
+//!   already up to date or newer than the latest release.
 
 pub mod account;
 pub mod cache;

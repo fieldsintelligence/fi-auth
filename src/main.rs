@@ -40,6 +40,7 @@ const USAGE: &str =
              to verify 2FA
   --upgrade  update this binary in place with the official installer.
              Skips the reinstall when already on the latest release.
+             Refuses a downgrade unless --force is set.
              Refuses cargo installs. --force reinstalls anyway
   --install grok
              merge the Fields Intelligence models and auth provider into

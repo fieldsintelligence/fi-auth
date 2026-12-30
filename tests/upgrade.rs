@@ -321,6 +321,126 @@ fn is_cargo_install_matches_the_cargo_bin_directory() {
 }
 
 #[test]
+fn lower_latest_is_refused_without_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.version = "0.5.1".into();
+    host.latest = Ok("v0.5.0".into());
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(
+        stderr,
+        "latest 0.5.0 is older than installed 0.5.1; use --force to downgrade\n"
+    );
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn equal_latest_stays_the_up_to_date_noop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.version = "0.5.0".into();
+    host.latest = Ok("v0.5.0".into());
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(stdout, "fi-auth 0.5.0 is up to date\n");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn higher_latest_upgrades() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::outdated(dir.path());
+    host.version = "0.5.0".into();
+    host.latest = Ok("v0.5.1".into());
+    host.new_version_line = "fi-auth 0.5.1".into();
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(host.ran_installer.get());
+    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.1"));
+    assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
+    assert!(
+        stdout.contains("fi-auth 0.5.0 -> fi-auth 0.5.1"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn prerelease_latest_is_a_downgrade_from_the_matching_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.version = "0.5.1".into();
+    host.latest = Ok("v0.5.1-rc.1".into());
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(
+        stderr,
+        "latest 0.5.1-rc.1 is older than installed 0.5.1; use --force to downgrade\n"
+    );
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn prerelease_latest_upgrades_an_older_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::outdated(dir.path());
+    host.version = "0.5.0".into();
+    host.latest = Ok("v0.5.1-rc.1".into());
+    host.new_version_line = "fi-auth 0.5.1-rc.1".into();
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(host.ran_installer.get());
+    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.1-rc.1"));
+    assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
+    assert!(
+        stdout.contains("fi-auth 0.5.0 -> fi-auth 0.5.1-rc.1"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn force_reinstalls_on_a_downgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.version = "0.5.1".into();
+    host.latest = Ok("v0.5.0".into());
+    host.new_version_line = "fi-auth 0.5.0".into();
+    let (code, stdout, stderr) = run_upgrade(&host, true);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(host.ran_installer.get());
+    assert_eq!(host.fetched_url.borrow().as_deref(), Some(installer_url()));
+    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.0"));
+    assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
+    assert!(
+        stdout.contains("fi-auth 0.5.1 -> fi-auth 0.5.0"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn unparseable_latest_tag_errors_and_leaves_the_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.latest = Ok("vnot-a-version".into());
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(!stderr.is_empty(), "{stderr}");
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
 fn fetch_failure_does_not_run_the_installer() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::outdated(dir.path());

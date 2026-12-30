@@ -1,9 +1,10 @@
 //! In-place self-update through the official installer.
 //!
 //! `--upgrade` resolves the latest GitHub Release tag, skips the reinstall
-//! when this binary is already that version, refuses cargo installs, and
-//! otherwise downloads the platform installer over HTTPS to a temp file and
-//! runs it with `FI_AUTH_INSTALL_DIR` set to this executable's directory.
+//! when this binary is already that version, refuses a downgrade unless
+//! `--force` is set, refuses cargo installs, and otherwise downloads the
+//! platform installer over HTTPS to a temp file and runs it with
+//! `FI_AUTH_INSTALL_DIR` set to this executable's directory.
 //! Checksums stay the installer's job. Provider files and tokens are not
 //! touched. The address guard does not apply: this command sends no tokens.
 
@@ -144,6 +145,11 @@ pub fn versions_match(current: &str, latest_tag: &str) -> bool {
     strip_v(current) == strip_v(latest_tag)
 }
 
+/// Parse a package version or release tag as SemVer 2.0, ignoring one leading `v`.
+fn parse_semver(raw: &str) -> Result<semver::Version, String> {
+    semver::Version::parse(strip_v(raw)).map_err(|_| format!("unparseable version: {raw}"))
+}
+
 /// `--upgrade` downloads and runs only https URLs.
 pub fn require_https_url(raw: &str) -> Result<Url, String> {
     let url: Url = raw.parse().map_err(|e| format!("not a URL: {raw}: {e}"))?;
@@ -168,7 +174,8 @@ pub fn cleanup_windows_old_exe() {
     }
 }
 
-/// Run `--upgrade`. `force` reinstalls even when the running version is latest.
+/// Run `--upgrade`. `force` reinstalls even when the running version is latest
+/// or newer than the latest release.
 pub fn run(
     host: &dyn UpgradeHost,
     force: bool,
@@ -204,9 +211,25 @@ fn run_inner(
         return Err(format!("latest release tag is invalid: {latest_tag}"));
     }
     let current = host.current_version();
-    if !force && versions_match(current, &latest_tag) {
-        let _ = writeln!(stdout, "fi-auth {current} is up to date");
-        return Ok(0);
+    let latest = parse_semver(&latest_tag)?;
+    let installed = parse_semver(current)?;
+    if !force {
+        match latest.cmp_precedence(&installed) {
+            std::cmp::Ordering::Less => {
+                let _ = writeln!(
+                    stderr,
+                    "latest {} is older than installed {}; use --force to downgrade",
+                    strip_v(&latest_tag),
+                    strip_v(current)
+                );
+                return Ok(1);
+            }
+            std::cmp::Ordering::Equal => {
+                let _ = writeln!(stdout, "fi-auth {current} is up to date");
+                return Ok(0);
+            }
+            std::cmp::Ordering::Greater => {}
+        }
     }
 
     let install_dir = exe
