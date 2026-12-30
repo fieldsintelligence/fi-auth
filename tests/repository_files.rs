@@ -228,8 +228,8 @@ fn provider_json_test_reads_integrations_goose() {
     );
 }
 
-/// PASS: tests/preflight.rs checks that Goose install runs `preflight::run`
-/// and no longer includes a parent-of-repo `install.sh`.
+/// PASS: tests/preflight.rs still reads Goose install sources and no longer
+/// includes a parent-of-repo `install.sh`.
 #[test]
 fn preflight_test_includes_goose_install() {
     let t = read("tests/preflight.rs");
@@ -242,8 +242,10 @@ fn preflight_test_includes_goose_install() {
         "PASS needs tests/preflight.rs to include src/goose.rs"
     );
     assert!(
-        t.contains("preflight::run"),
-        "PASS needs tests/preflight.rs to require preflight::run"
+        t.contains("login must keep the internal preflight")
+            || t.contains("preflight::run")
+            || t.contains("login_stops_before_discovery"),
+        "PASS needs tests/preflight.rs to keep the login address guard"
     );
 }
 

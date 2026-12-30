@@ -7,6 +7,7 @@ use crate::oidc::{
     check_access_token, fetch_discovery_within, http_client, refresh_grant, AccessTokenCheck,
     RefreshError,
 };
+use crate::preflight::{self, Connector, Resolver};
 use crate::store::SecretStore;
 use crate::EXPIRY_MARGIN_SECS;
 use std::fs::File;
@@ -120,6 +121,32 @@ pub fn run_print(
     now: u64,
     budget: Duration,
 ) -> Result<String, PrintError> {
+    run_print_with(
+        cache_path,
+        config,
+        store,
+        now,
+        budget,
+        &crate::preflight::SystemResolver,
+        &crate::preflight::SystemConnector,
+        &mut std::io::stderr(),
+    )
+}
+
+/// [`run_print`] with an injected resolver and connector.
+///
+/// Tests pass fakes. Production uses [`run_print`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_print_with(
+    cache_path: &Path,
+    config: &OidcConfig,
+    store: &dyn SecretStore,
+    now: u64,
+    budget: Duration,
+    resolver: &dyn Resolver,
+    connector: &dyn Connector,
+    diag: &mut dyn std::io::Write,
+) -> Result<String, PrintError> {
     match read_valid_token(cache_path, now, EXPIRY_MARGIN_SECS) {
         Ok(token) => return Ok(token),
         Err(e) if refuse_without_refresh(&e) => return Err(e),
@@ -140,9 +167,22 @@ pub fn run_print(
         .map_err(|_| PrintError::KeychainUnavailable)?
         .ok_or(PrintError::NotLoggedIn)?;
 
+    preflight::run(&[&config.issuer], resolver, connector, diag).map_err(failed)?;
+
     let client = http_client().map_err(failed)?;
     let endpoints =
         fetch_discovery_within(&client, &config.issuer, remaining(deadline)?).map_err(failed)?;
+    let issuer_host = preflight::host_key(&config.issuer).map_err(failed)?;
+    let token_host = preflight::host_key(endpoints.token_endpoint.as_str()).map_err(failed)?;
+    if token_host != issuer_host {
+        preflight::run(
+            &[endpoints.token_endpoint.as_str()],
+            resolver,
+            connector,
+            diag,
+        )
+        .map_err(failed)?;
+    }
     let tokens = match refresh_grant(
         &client,
         &endpoints.token_endpoint,

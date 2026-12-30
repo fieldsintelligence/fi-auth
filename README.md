@@ -182,9 +182,8 @@ directory. It rewrites `auth.command` to the absolute path of the running
 binary (`std::env::current_exe()`), or to `--bin PATH` when that flag is
 set, because goose runs that command without a shell (no `~` or `$VAR`
 expansion, and the macOS desktop app does not get your shell `PATH`). It
-then runs the same internal preflight check on the
-configured issuer and on the provider `base_url`. If preflight fails, the
-provider file is not written. Honour `GOOSE_PATH_ROOT` and
+does not resolve or check the configured issuer or the provider
+`base_url`. Honour `GOOSE_PATH_ROOT` and
 `XDG_CONFIG_HOME` the same way goose does: the provider file lands under
 `$GOOSE_PATH_ROOT/config` when that variable is an absolute path,
 otherwise under `$XDG_CONFIG_HOME/goose`, `%APPDATA%\Block\goose\config` on Windows, or `~/.config/goose`.
@@ -263,10 +262,9 @@ another default is already configured, install keeps it unless
 `--set-default` is passed; the command then prints a note that mentions
 `--set-default` or selecting `fields-core` in grok.
 
-It then runs the same internal preflight check on the
-configured issuer and on `https://ai.fieldsintelligence.com/v1`. If
-preflight fails, an existing `config.toml` is left untouched and a new
-file is not created. Invalid existing TOML is also left unchanged.
+It does not resolve or check the configured issuer or
+`https://ai.fieldsintelligence.com/v1`. Invalid existing TOML is left
+unchanged.
 
 See [Per-Model Auth Providers](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-shell/README.md#per-model-auth-providers)
 in the grok-build README.
@@ -432,20 +430,29 @@ providers need the override. If the browser cannot be opened,
 empty. Insert and touch the YubiKey when the browser prompts, then run
 `fi-auth --login --fresh` to verify 2FA.
 
-`--token` does not resolve the issuer. If a cached access token is present,
-well formed, private, and still valid for at least 60 seconds, `--token`
-writes it and does not open the keychain. Otherwise it tries one refresh,
-with an 8 second budget, and holds an exclusive lock on
-`.token.lock` in the cache directory so concurrent prints spend a
-rotating refresh token only once. A cache file with group or world access,
-or a cache path that is not a regular file, is refused without a refresh.
+If a cached access token is present, well formed, private, and still
+valid for at least 60 seconds, `--token` writes it and does not open the
+keychain or resolve the issuer. Otherwise it tries one refresh, with an
+8 second budget, and holds an exclusive lock on `.token.lock` in the
+cache directory so concurrent prints spend a rotating refresh token only
+once. A refresh runs the same host check as `--login` before it talks to
+the issuer. A cache file with group or world access, or a cache path
+that is not a regular file, is refused without a refresh.
 
-Internal preflight treats a host as a mesh address when it resolves to
-`100.64.0.0/10` or Tailscale's `fd7a:115c:a1e0::/48`. A mesh address is
-allowed only when a TCP probe on the URL's port succeeds within 3
-seconds; the command then warns and continues. Any other private or
-non-global address fails the check. Customers always use the public
-address; the mesh path works only on the Fields mesh.
+`--login`, a `--token` refresh, and `--logout` check that the issuer
+host resolves to a public address, a `198.18.0.0/15` address, or a
+reachable Fields mesh address. `198.18.0.0/15` is the RFC 2544
+benchmarking range that fake-IP DNS proxies hand out; it is allowed with
+no warning. Internal preflight treats a host as a mesh address when it
+resolves to `100.64.0.0/10` or Tailscale's `fd7a:115c:a1e0::/48`. A mesh
+address is allowed only when a TCP probe on the URL's port succeeds
+within 3 seconds; the command then warns and continues. Loopback, RFC
+1918, link-local, unique-local, unspecified, and other non-global
+addresses fail the check. Customers always use the public address; the
+mesh path works only on the Fields mesh. `--install goose` and
+`--install grok` do not resolve or check a host. TLS certificate
+verification against the configured issuer host remains the token
+protection.
 
 ### Configuration
 

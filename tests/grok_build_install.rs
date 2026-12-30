@@ -1,4 +1,4 @@
-//! --install grok: TOML merge, atomic write, preflight abort, CLI.
+//! --install grok: TOML merge, atomic write, CLI.
 //!
 //! Fakes only: no DNS, no TCP, no real personal data.
 #![cfg(unix)]
@@ -341,7 +341,7 @@ fn invalid_existing_toml_fails_without_modifying_the_file() {
 }
 
 #[test]
-fn preflight_failure_does_not_write_or_create_the_file() {
+fn install_does_not_resolve_or_reject_a_private_host() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -349,7 +349,7 @@ fn preflight_failure_does_not_write_or_create_the_file() {
     let resolver = FixedResolver::new(PRIVATE);
     let mut diag = Vec::new();
     let mut out = Vec::new();
-    let err = install(
+    let written = install(
         home_env(&home),
         None,
         Path::new(BIN),
@@ -359,15 +359,13 @@ fn preflight_failure_does_not_write_or_create_the_file() {
         &mut diag,
         &mut out,
     )
-    .unwrap_err();
-    assert!(err.contains("private or mesh"), "{err}");
-    assert!(!dest.exists(), "preflight failure wrote {}", dest.display());
-    assert!(!home.join(".grok").exists());
-    assert!(out.is_empty());
+    .unwrap();
+    assert_eq!(written, dest);
+    assert!(dest.is_file());
 }
 
 #[test]
-fn preflight_failure_leaves_existing_file_untouched() {
+fn install_with_a_private_resolver_still_merges_existing_file() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let grok = home.join(".grok");
@@ -378,7 +376,7 @@ fn preflight_failure_leaves_existing_file_untouched() {
     let resolver = FixedResolver::new(PRIVATE);
     let mut diag = Vec::new();
     let mut out = Vec::new();
-    let err = install(
+    install(
         home_env(&home),
         None,
         Path::new(BIN),
@@ -388,9 +386,10 @@ fn preflight_failure_leaves_existing_file_untouched() {
         &mut diag,
         &mut out,
     )
-    .unwrap_err();
-    assert!(err.contains("private or mesh"), "{err}");
-    assert_eq!(std::fs::read_to_string(&dest).unwrap(), existing);
+    .unwrap();
+    let body = std::fs::read_to_string(&dest).unwrap();
+    assert!(body.contains("# keep"), "{body}");
+    assert!(body.contains("fields-core"), "{body}");
 }
 
 #[test]
@@ -577,10 +576,10 @@ fn cli_flag_order_is_accepted() {
             .output()
             .unwrap();
         assert_ne!(out.status.code(), Some(2), "{args:?}");
-        assert!(!out.status.success(), "{args:?}");
+        assert!(out.status.success(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
-        assert!(err.contains("private or mesh"), "{args:?}: {err}");
-        assert!(!dir.path().join(".grok/config.toml").exists(), "{args:?}");
+        assert!(!err.contains("private or mesh"), "{args:?}: {err}");
+        assert!(dir.path().join(".grok/config.toml").exists(), "{args:?}");
     }
 }
 
@@ -598,7 +597,7 @@ fn cli_relative_bin_is_rejected() {
 }
 
 #[test]
-fn cli_preflight_failure_does_not_write() {
+fn cli_install_writes_even_when_the_issuer_is_a_private_literal() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join(".grok/config.toml");
     let out = bin_cmd(&["--install", "grok"])
@@ -610,11 +609,11 @@ fn cli_preflight_failure_does_not_write() {
         .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
         .output()
         .unwrap();
-    assert!(!out.status.success());
+    assert!(out.status.success());
     assert_ne!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("private or mesh"), "{err}");
-    assert!(!dest.exists());
+    assert!(!err.contains("private or mesh"), "{err}");
+    assert!(dest.exists());
 }
 
 #[test]

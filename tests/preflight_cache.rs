@@ -107,9 +107,14 @@ fn login_still_runs_internal_preflight() {
         src.contains("preflight::run"),
         "login must keep the internal preflight::run guard"
     );
-    let install = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));
+    let print = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/print.rs"));
     assert!(
-        install.contains("preflight::run"),
-        "install must keep the internal preflight::run guard"
+        print.contains("preflight::run"),
+        "token refresh must keep the internal preflight::run guard"
+    );
+    let logout = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/logout.rs"));
+    assert!(
+        logout.contains("preflight::run"),
+        "logout must keep the internal preflight::run guard"
     );
 }

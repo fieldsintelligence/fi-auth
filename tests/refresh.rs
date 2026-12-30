@@ -8,7 +8,7 @@ use common::{discovery_doc, MockServer};
 use fi_auth::cache::{CachedToken, PrintError};
 use fi_auth::config::OidcConfig;
 use fi_auth::oidc::{http_client, refresh_grant, RefreshError};
-use fi_auth::print::{run_print, REFRESH_BUDGET};
+use fi_auth::print::{run_print_with, REFRESH_BUDGET};
 use fi_auth::store::{MemoryStore, SecretStore};
 use std::fs;
 #[cfg(unix)]
@@ -25,6 +25,25 @@ const OLD_RT: &str = "synthetic-old-refresh-token";
 const NEW_RT: &str = "synthetic-new-refresh-token";
 const CLIENT_ID: &str = "synthetic-client";
 const ISSUER_PATH: &str = "/application/o/fi-auth/";
+
+fn run_print(
+    cache_path: &Path,
+    config: &OidcConfig,
+    store: &dyn SecretStore,
+    now: u64,
+    budget: Duration,
+) -> Result<String, PrintError> {
+    run_print_with(
+        cache_path,
+        config,
+        store,
+        now,
+        budget,
+        &common::PublicResolver,
+        &common::NoConnector,
+        &mut Vec::new(),
+    )
+}
 
 fn cfg(base: &str) -> OidcConfig {
     OidcConfig {

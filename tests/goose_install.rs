@@ -1,4 +1,4 @@
-//! Goose provider install: paths, JSON, atomic write, preflight abort, CLI.
+//! Goose provider install: paths, JSON, atomic write, CLI.
 //!
 //! Fakes only: no DNS, no TCP, no real personal data.
 #![cfg(unix)]
@@ -284,7 +284,7 @@ fn bin_override_is_written_into_auth_command() {
 }
 
 #[test]
-fn preflight_failure_does_not_write_the_file() {
+fn install_does_not_resolve_or_reject_a_private_host() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -293,7 +293,7 @@ fn preflight_failure_does_not_write_the_file() {
     let resolver = FixedResolver::new(PRIVATE);
     let mut diag = Vec::new();
     let mut out = Vec::new();
-    let err = install(
+    let written = install(
         env_of(&[
             ("HOME", home.to_str().unwrap()),
             ("GOOSE_PATH_ROOT", goose_root.to_str().unwrap()),
@@ -305,10 +305,9 @@ fn preflight_failure_does_not_write_the_file() {
         &mut diag,
         &mut out,
     )
-    .unwrap_err();
-    assert!(err.contains("private or mesh"), "{err}");
-    assert!(!dest.exists(), "preflight failure wrote {}", dest.display());
-    assert!(out.is_empty());
+    .unwrap();
+    assert_eq!(written, dest);
+    assert!(dest.is_file());
 }
 
 #[test]
@@ -383,11 +382,11 @@ fn cli_install_goose_with_and_without_bin_are_accepted() {
             .output()
             .unwrap();
         assert_ne!(out.status.code(), Some(2), "{args:?}");
-        assert!(!out.status.success(), "{args:?}");
+        assert!(out.status.success(), "{args:?}");
         let err = String::from_utf8(out.stderr).unwrap();
-        assert!(err.contains("private or mesh"), "{args:?}: {err}");
+        assert!(!err.contains("private or mesh"), "{args:?}: {err}");
         assert!(
-            !dir.path()
+            dir.path()
                 .join("goose-root/config/custom_providers/custom_fields_intelligence_gateway.json")
                 .exists(),
             "{args:?}"
@@ -499,7 +498,7 @@ fn cli_relative_bin_is_rejected() {
 }
 
 #[test]
-fn cli_preflight_failure_does_not_write() {
+fn cli_install_writes_even_when_the_issuer_is_a_private_literal() {
     let dir = tempfile::tempdir().unwrap();
     let goose_root = dir.path().join("goose-root");
     let dest = goose_root.join("config/custom_providers/custom_fields_intelligence_gateway.json");
@@ -513,11 +512,11 @@ fn cli_preflight_failure_does_not_write() {
         .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
         .output()
         .unwrap();
-    assert!(!out.status.success());
+    assert!(out.status.success());
     assert_ne!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains("private or mesh"), "{err}");
-    assert!(!dest.exists());
+    assert!(!err.contains("private or mesh"), "{err}");
+    assert!(dest.exists());
 }
 
 #[test]
@@ -730,7 +729,7 @@ fn install_goose_legacy_cleanup_is_idempotent() {
 }
 
 #[test]
-fn preflight_failure_does_not_remove_legacy_provider() {
+fn install_with_a_private_resolver_still_replaces_owned_legacy_provider() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -740,7 +739,7 @@ fn preflight_failure_does_not_remove_legacy_provider() {
     let resolver = FixedResolver::new(PRIVATE);
     let mut diag = Vec::new();
     let mut out = Vec::new();
-    let err = install(
+    install(
         env_of(&[
             ("HOME", home.to_str().unwrap()),
             (
@@ -755,12 +754,7 @@ fn preflight_failure_does_not_remove_legacy_provider() {
         &mut diag,
         &mut out,
     )
-    .unwrap_err();
-    assert!(err.contains("private or mesh"), "{err}");
-    assert!(!dest.exists(), "preflight failure wrote {}", dest.display());
-    assert_eq!(
-        std::fs::read_to_string(&legacy).unwrap(),
-        body,
-        "legacy file must stay until the new file is written"
-    );
+    .unwrap();
+    assert!(dest.is_file());
+    assert!(!legacy.exists(), "owned legacy file should be removed");
 }

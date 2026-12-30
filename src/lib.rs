@@ -32,10 +32,12 @@
 //!   identity provider's WebAuthn enrollment page so a YubiKey can be
 //!   registered. The CLI never talks to the key. After enrollment, run
 //!   `--login --fresh` to verify 2FA.
-//! - Internal preflight checks that a host resolves to a public address (or
-//!   a reachable Fields mesh address) before login or install uses it.
-//!   `--token` does not resolve a host: Goose calls it on the hot path, and
-//!   a fresh cache is a local file read.
+//! - Internal preflight checks that a host resolves to a public address, a
+//!   `198.18.0.0/15` fake-IP DNS address, or a reachable Fields mesh address
+//!   before `--login`, a `--token` refresh, or `--logout` uses it. A fresh
+//!   `--token` cache hit does not resolve a host: Goose calls it on the hot
+//!   path, and that path is a local file read. `--install goose` and
+//!   `--install grok` do not resolve or check a host.
 //! - `--install goose` writes the Fields Intelligence custom provider file
 //!   into Goose's config directory, with `auth.command` set to this
 //!   binary's absolute path.

@@ -225,19 +225,18 @@ fn read_existing(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Resolve paths, merge `~/.grok/config.toml`, preflight, then write.
+/// Resolve paths, merge `~/.grok/config.toml`, then write.
 ///
-/// Preflight failure leaves any existing file untouched and does not create
-/// a new one. Invalid existing TOML is rejected before preflight and is not
-/// overwritten.
+/// Install does not resolve the issuer or the model `base_url`. Invalid
+/// existing TOML is rejected and is not overwritten.
 #[allow(clippy::too_many_arguments)]
 pub fn install(
     env: impl Fn(&str) -> Option<String>,
     bin_override: Option<&Path>,
     current_exe: &Path,
     set_default: bool,
-    resolver: &dyn Resolver,
-    connector: &dyn Connector,
+    _resolver: &dyn Resolver,
+    _connector: &dyn Connector,
     diag: &mut dyn Write,
     out: &mut dyn Write,
 ) -> Result<PathBuf, String> {
@@ -247,8 +246,7 @@ pub fn install(
     install::require_https_base_url("base_url", BASE_URL)?;
     let existing = read_existing(&dest)?;
     let (body, default_action) = merge_config(existing.as_deref(), &bin, set_default)?;
-    let cfg = install::load_install_config(&env)?;
-    install::run_install_preflight(&cfg.issuer, BASE_URL, resolver, connector, diag)?;
+    let _cfg = install::load_install_config(&env)?;
     install::write_atomic_private(&dest, &body, CONFIG_FILE)?;
     let _ = writeln!(out, "Installed {}", dest.display());
     if let DefaultAction::Kept(current) = &default_action {

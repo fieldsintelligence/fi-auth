@@ -115,7 +115,6 @@ fn iana_special_purpose_ranges_hard_fail() {
         ("192.88.99.1", AddressClass::NonGlobal),
         ("192.88.99.2", AddressClass::NonGlobal),
         ("192.168.1.1", AddressClass::Rfc1918),
-        ("198.18.0.1", AddressClass::NonGlobal),
         ("198.51.100.1", AddressClass::NonGlobal),
         ("203.0.113.1", AddressClass::NonGlobal),
         ("240.0.0.1", AddressClass::NonGlobal),
@@ -153,6 +152,7 @@ fn iana_special_purpose_ranges_hard_fail() {
         ("::ffff:0.0.0.0", AddressClass::Unspecified),
         ("::ffff:0.1.2.3", AddressClass::NonGlobal),
         ("::ffff:192.0.2.1", AddressClass::NonGlobal),
+        ("::ffff:198.18.128.7", AddressClass::Public),
         ("::ffff:209.97.151.153", AddressClass::Public),
         ("64:ff9b::209.97.151.153", AddressClass::Public),
         ("64:ff9b::10.0.0.1", AddressClass::Rfc1918),
@@ -174,6 +174,10 @@ fn iana_special_purpose_ranges_hard_fail() {
         "192.31.196.1",
         "192.52.193.1",
         "192.175.48.1",
+        "198.18.0.0",
+        "198.18.0.1",
+        "198.18.128.7",
+        "198.19.255.255",
         "2001:1::1",
         "2001:1::2",
         "2001:1::3",
@@ -396,7 +400,14 @@ fn assert_probed(o: &Outcome, addr: &str, port: u16) {
 
 #[test]
 fn public_v4_and_v6_pass_silently() {
-    for addr in ["209.97.151.153", "2606:4700::1111"] {
+    for addr in [
+        "209.97.151.153",
+        "2606:4700::1111",
+        "198.18.0.0",
+        "198.18.128.7",
+        "198.19.255.255",
+        "::ffff:198.18.128.7",
+    ] {
         let o = drive(URL, &[addr], &[addr]);
         assert_eq!(o.result, Ok(()), "{addr}");
         assert_eq!(o.stderr, "");
@@ -514,7 +525,6 @@ fn nonglobal_fails_without_connecting() {
         "192.0.2.1",
         "255.255.255.255",
         "224.0.0.1",
-        "198.18.0.1",
         "64:ff9b:1::1",
         "2001:db8::1",
         "fec0::1",
@@ -941,17 +951,9 @@ fn ipv4_literal_urls_keep_private_and_mesh_behavior() {
 }
 
 #[test]
-fn goose_install_calls_preflight_and_does_not_reimplement_the_rule() {
+fn goose_install_does_not_reimplement_the_address_rule() {
     let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/goose.rs"));
     let shared = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));
-    assert!(
-        src.contains("run_install_preflight") || src.contains("preflight::run"),
-        "install goose must run preflight::run"
-    );
-    assert!(
-        shared.contains("preflight::run"),
-        "shared install helpers must run preflight::run"
-    );
     assert!(!src.contains("100.64"), "{src}");
     assert!(!src.contains("fd7a"), "{src}");
     assert!(!src.contains("fc00::"), "{src}");
@@ -961,17 +963,8 @@ fn goose_install_calls_preflight_and_does_not_reimplement_the_rule() {
 }
 
 #[test]
-fn grok_build_install_calls_preflight_and_does_not_reimplement_the_rule() {
+fn grok_build_install_does_not_reimplement_the_address_rule() {
     let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/grok_build.rs"));
-    let shared = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));
-    assert!(
-        src.contains("run_install_preflight") || src.contains("preflight::run"),
-        "install grok must run preflight::run"
-    );
-    assert!(
-        shared.contains("preflight::run"),
-        "shared install helpers must run preflight::run"
-    );
     assert!(!src.contains("100.64"), "{src}");
     assert!(!src.contains("fd7a"), "{src}");
     assert!(!src.contains("fc00::"), "{src}");

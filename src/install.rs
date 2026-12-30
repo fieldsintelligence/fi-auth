@@ -1,11 +1,10 @@
 //! Shared helpers for harness install commands.
 //!
 //! `--install goose` and `--install grok` both resolve an absolute
-//! `fi-auth` path, require an `https://` model `base_url`, run the same
-//! preflight checks, and write the target file atomically.
+//! `fi-auth` path, require an `https://` model `base_url`, and write the
+//! target file atomically. Install does not resolve or check a host.
 
 use crate::config::{self, OidcConfig};
-use crate::preflight::{self, Connector, Resolver};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +30,7 @@ pub fn resolve_bin(bin_override: Option<&Path>, current_exe: &Path) -> Result<Pa
     Ok(path.to_path_buf())
 }
 
-/// `base_url` must start with `https://` before any preflight runs.
+/// `base_url` must start with `https://`.
 pub fn require_https_base_url(what: &str, base_url: &str) -> Result<(), String> {
     if base_url.starts_with("https://") {
         Ok(())
@@ -70,18 +69,6 @@ pub fn warn_stale_previous_binary(env: impl Fn(&str) -> Option<String>, err: &mu
             }
         }
     }
-}
-
-/// Configured issuer, then the model `base_url`, through [`preflight::run`].
-pub fn run_install_preflight(
-    issuer: &str,
-    base_url: &str,
-    resolver: &dyn Resolver,
-    connector: &dyn Connector,
-    err: &mut dyn Write,
-) -> Result<(), String> {
-    preflight::run(&[issuer], resolver, connector, err)?;
-    preflight::run(&[base_url], resolver, connector, err)
 }
 
 pub(crate) fn load_install_config(

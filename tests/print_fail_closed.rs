@@ -402,7 +402,7 @@ fn bin_version_flags_print_package_version() {
         assert!(out.status.success(), "{flag}");
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "fi-auth 0.4.7\n",
+            "fi-auth 0.4.8\n",
             "{flag}"
         );
         assert!(out.stderr.is_empty(), "{flag}");
@@ -453,12 +453,10 @@ fn bin_print_fails_closed_expired() {
     let out = run_print(&p);
     assert_fails_closed(&out);
     let err = String::from_utf8_lossy(&out.stderr);
-    // print does not preflight. The issuer in `isolated` is loopback; a
-    // preflight would fail here before the cache/keychain check.
-    assert!(
-        !err.contains("private or mesh") && !err.contains("/etc/hosts"),
-        "{err}"
-    );
+    // A cache hit does not resolve. This expired cache may refresh; the
+    // isolated issuer is loopback, so a refresh must fail closed either at
+    // the address guard or at the keychain, and must not print a token.
+    assert!(!err.contains(TOKEN), "{err}");
     let p = private_file(d.path(), &cache_json(TOKEN, now + EXPIRY_MARGIN_SECS / 2));
     assert_fails_closed(&run_print(&p));
 }

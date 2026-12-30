@@ -339,11 +339,10 @@ fn run_goose_install(extra_env: &[(&str, &Path)]) -> (tempfile::TempDir, String,
     (t, log_text, out)
 }
 
-/// PASS: `fi-auth --install goose` does not invoke cargo, and a failed
-/// preflight does not write the provider file. The binary name stays
-/// `fi-auth`.
+/// PASS: `fi-auth --install goose` does not invoke cargo. A private issuer
+/// literal does not block the write. The binary name stays `fi-auth`.
 #[test]
-fn goose_install_does_not_build_and_aborts_before_write() {
+fn goose_install_does_not_build_and_writes_the_provider_file() {
     let (t, log, out) = run_goose_install(&[]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -351,15 +350,15 @@ fn goose_install_does_not_build_and_aborts_before_write() {
         "PASS needs install goose not to invoke cargo; cargo log {log:?}; stderr {err}"
     );
     assert!(
-        !out.status.success(),
-        "PASS needs preflight failure to abort install goose; stderr {err}"
+        out.status.success(),
+        "PASS needs install goose to write without resolving the issuer; stderr {err}"
     );
     let json = t
         .path()
         .join("home/.config/goose/custom_providers/custom_fields_intelligence_gateway.json");
     assert!(
-        !json.exists(),
-        "PASS needs a failed preflight to leave the provider file unwritten"
+        json.exists(),
+        "PASS needs install goose to write the provider file"
     );
     assert_eq!(
         bin().file_name().unwrap(),

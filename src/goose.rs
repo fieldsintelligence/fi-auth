@@ -4,9 +4,8 @@
 //! directory. The `fi-auth` binary is already built or installed; this
 //! module does not invoke `cargo`, `install`, or `sed`.
 //!
-//! Path resolution, JSON rewriting, preflight, and the file write are
-//! separate so tests can inject env values and fake [`Resolver`] /
-//! [`Connector`] implementations.
+//! Path resolution, JSON rewriting, and the file write are separate so
+//! tests can inject env values. Install does not resolve or check a host.
 
 use crate::install;
 use crate::preflight::{Connector, Resolver};
@@ -172,7 +171,7 @@ pub fn resolve_bin(bin_override: Option<&Path>, current_exe: &Path) -> Result<Pa
     install::resolve_bin(bin_override, current_exe)
 }
 
-/// `base_url` must start with `https://` before any preflight runs.
+/// `base_url` must start with `https://`.
 pub fn require_https_base_url(base_url: &str) -> Result<(), String> {
     install::require_https_base_url("provider base_url", base_url)
 }
@@ -205,27 +204,15 @@ pub fn build_provider_json(template: &str, bin: &Path) -> Result<(String, String
     Ok((body, base_url))
 }
 
-/// Configured issuer, then the provider `base_url`, through [`crate::preflight::run`].
-pub fn run_install_preflight(
-    issuer: &str,
-    base_url: &str,
-    resolver: &dyn Resolver,
-    connector: &dyn Connector,
-    err: &mut dyn Write,
-) -> Result<(), String> {
-    install::run_install_preflight(issuer, base_url, resolver, connector, err)
-}
-
 /// Write `body` to `path` atomically. On Unix the file is mode `0600`.
 /// Creates `custom_providers/` (and missing parents) when needed.
 pub fn write_provider_file(path: &Path, body: &str) -> Result<(), String> {
     install::write_atomic_private(path, body, PROVIDER_FILE)
 }
 
-/// Resolve paths, rewrite the provider JSON, preflight, then write the file.
+/// Resolve paths, rewrite the provider JSON, then write the file.
 ///
-/// Preflight failure leaves any existing provider file untouched and does
-/// not create a new one.
+/// Install does not resolve the issuer or the provider `base_url`.
 #[allow(clippy::too_many_arguments)]
 pub fn install(
     env: impl Fn(&str) -> Option<String>,
@@ -256,8 +243,8 @@ pub fn install_from_template(
     bin_override: Option<&Path>,
     current_exe: &Path,
     template: &str,
-    resolver: &dyn Resolver,
-    connector: &dyn Connector,
+    _resolver: &dyn Resolver,
+    _connector: &dyn Connector,
     diag: &mut dyn Write,
     out: &mut dyn Write,
 ) -> Result<PathBuf, String> {
@@ -267,8 +254,7 @@ pub fn install_from_template(
     let bin = resolve_bin(bin_override, current_exe)?;
     let (body, base_url) = build_provider_json(template, &bin)?;
     require_https_base_url(&base_url)?;
-    let cfg = install::load_install_config(&env)?;
-    run_install_preflight(&cfg.issuer, &base_url, resolver, connector, diag)?;
+    let _cfg = install::load_install_config(&env)?;
     write_provider_file(&dest, &body)?;
     cleanup_legacy_provider(&goose_config, diag);
     let _ = writeln!(out, "Installed {}", dest.display());

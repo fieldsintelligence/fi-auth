@@ -1,7 +1,8 @@
 //! Refuse a Fields client path that is not on the public internet.
 //!
 //! [`classify`] and [`verdict`] are pure. [`run`] is the only function that
-//! applies them: `--login`, `--install goose`, and `--install grok` all go through it.
+//! applies them: `--login`, `--token` refresh, and `--logout` go through it.
+//! `--install goose` and `--install grok` do not resolve or check a host.
 
 use crate::config::check_url_scheme;
 use std::io::Write;
@@ -164,7 +165,8 @@ fn embedded_nat64(ip: Ipv6Addr) -> Ipv4Addr {
 // https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml
 // https://www.iana.org/assignments/ipv6-address-space/ipv6-address-space.xhtml
 //
-// A row is public only when that registry says Global=True. Global=False,
+// A row is public only when that registry says Global=True, except
+// `198.18.0.0/15`, which is allowed for fake-IP DNS. Global=False,
 // Global=N/A, and a blank Global (deprecated allocations) hard-fail.
 // `100.64.0.0/10` and `fd7a:115c:a1e0::/48` are carved out before this
 // table. `::ffff:0:0/96` is classified as its embedded IPv4, and
@@ -236,8 +238,9 @@ const IPV4_SPECIAL: &[V4Range] = &[
     // /16
     v4(16, [169, 254, 0, 0], AddressClass::LinkLocal),
     v4(16, [192, 168, 0, 0], AddressClass::Rfc1918),
-    // /15
-    v4(15, [198, 18, 0, 0], AddressClass::NonGlobal), // Benchmarking
+    // /15. RFC 2544 benchmarking. Fake-IP DNS proxies hand out this range,
+    // so it is allowed with no warning. TLS verification still checks the host.
+    v4(15, [198, 18, 0, 0], AddressClass::Public),
     // /12
     v4(12, [172, 16, 0, 0], AddressClass::Rfc1918),
     // /8. 100.64.0.0/10 is mesh and is not a row.
