@@ -1,52 +1,62 @@
 //! GitHub artifact attestation checks for `--upgrade` release downloads.
 //!
-//! Verification fetches the Sigstore bundle for a file digest from the public
-//! GitHub attestations API and checks it in process. The `gh` CLI is not
-//! required. The bundle must be an SLSA provenance v1 statement signed by
-//! this repository's `release.yml` workflow at the resolved tag.
+//! Trust is GitHub over TLS. Verification asks
+//! `GET /repos/fieldsintelligence/fi-auth/attestations/sha256:<digest>`
+//! whether `SHA256SUMS.txt` has an attestation whose SLSA provenance names
+//! this repository, `.github/workflows/release.yml`, and `refs/tags/<tag>`,
+//! and whose subject digest is the downloaded checksum file. The `gh` CLI
+//! is not required. A missing attestation, a field mismatch, an API error,
+//! or an unparseable response fails closed.
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use sigstore_trust_root::TrustedRoot;
-use sigstore_types::Bundle;
-use sigstore_verify::{verify, VerificationPolicy};
+use std::path::{Path, PathBuf};
 use url::Url;
 
 const REPO: &str = "fieldsintelligence/fi-auth";
+const REPO_URL: &str = "https://github.com/fieldsintelligence/fi-auth";
 const WORKFLOW: &str = ".github/workflows/release.yml";
-const ISSUER: &str = "https://token.actions.githubusercontent.com";
 const PREDICATE: &str = "https://slsa.dev/provenance/v1";
-const TRUSTED_ROOT: &str = include_str!("../sigstore/sigstore-trusted-root.json");
-const MAX_ATTESTATION_BYTES: u64 = 2 * 1024 * 1024;
+const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 
-/// Verify `artifact` against a Sigstore bundle for `repo`, `workflow`, and `tag`.
-pub fn verify_bundle(
-    artifact: &[u8],
-    bundle_json: &str,
-    repo: &str,
-    workflow: &str,
-    tag: &str,
-) -> Result<(), String> {
-    let root = TrustedRoot::from_json(TRUSTED_ROOT)
-        .map_err(|e| format!("cannot load the Sigstore trusted root: {e}"))?;
-    let bundle = Bundle::from_json(bundle_json.trim())
-        .map_err(|e| format!("release attestation bundle is invalid: {e}"))?;
-    let identity = format!("https://github.com/{repo}/{workflow}@refs/tags/{tag}");
-    let policy = VerificationPolicy::new(identity, ISSUER);
-    verify(artifact, &bundle, &policy, &root)
-        .map_err(|e| format!("release attestation is missing or mismatched: {e}"))?;
-    check_statement(artifact, bundle_json, repo, workflow, tag)
+/// Local copies of the attested checksum file and the platform archive.
+pub struct ReleaseFiles {
+    pub archive: PathBuf,
+    pub sums: PathBuf,
 }
 
-fn check_statement(
-    artifact: &[u8],
-    bundle_json: &str,
-    repo: &str,
-    workflow: &str,
-    tag: &str,
-) -> Result<(), String> {
-    let bundle: Value = serde_json::from_str(bundle_json.trim())
-        .map_err(|e| format!("release attestation bundle is invalid: {e}"))?;
+/// Verify a GitHub attestations API response for `sums` and release `tag`.
+pub fn verify_sums_attestation(sums: &[u8], api_json: &[u8], tag: &str) -> Result<(), String> {
+    let parsed: Value = serde_json::from_slice(api_json).map_err(|_| api_error_message(tag))?;
+    let Some(attestations) = parsed.get("attestations").and_then(Value::as_array) else {
+        return Err(api_error_message(tag));
+    };
+    if attestations.is_empty() {
+        return Err("release attestation is missing or mismatched".into());
+    }
+    let digest = hex_sha256(sums);
+    let mut last_err = "release attestation is missing or mismatched".to_string();
+    for attestation in attestations {
+        match check_attestation(attestation, &digest, tag) {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<(), String> {
+    let bundle = attestation
+        .get("bundle")
+        .filter(|value| !value.is_null())
+        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+    let payload_type = bundle
+        .pointer("/dsseEnvelope/payloadType")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if payload_type != PAYLOAD_TYPE {
+        return Err("release attestation is missing or mismatched".into());
+    }
     let payload_b64 = bundle
         .pointer("/dsseEnvelope/payload")
         .and_then(Value::as_str)
@@ -58,7 +68,6 @@ fn check_statement(
     if statement.get("predicateType").and_then(Value::as_str) != Some(PREDICATE) {
         return Err("release attestation is missing or mismatched".into());
     }
-    let digest = hex_sha256(artifact);
     let subjects = statement
         .get("subject")
         .and_then(Value::as_array)
@@ -67,88 +76,92 @@ fn check_statement(
         subject
             .pointer("/digest/sha256")
             .and_then(Value::as_str)
-            .is_some_and(|value| value.eq_ignore_ascii_case(&digest))
+            .is_some_and(|value| value.eq_ignore_ascii_case(digest))
     });
     if !matched {
         return Err("release attestation is missing or mismatched".into());
     }
-    let workflow_claim =
-        statement.pointer("/predicate/buildDefinition/externalParameters/workflow");
-    if let Some(claim) = workflow_claim {
-        let claim_repo = claim
-            .get("repository")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let claim_path = claim.get("path").and_then(Value::as_str).unwrap_or("");
-        let claim_ref = claim.get("ref").and_then(Value::as_str).unwrap_or("");
-        if claim_repo != format!("https://github.com/{repo}")
-            || claim_path != workflow
-            || claim_ref != format!("refs/tags/{tag}")
-        {
+    let want_ref = format!("refs/tags/{tag}");
+    let workflow = statement
+        .pointer("/predicate/buildDefinition/externalParameters/workflow")
+        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+    let claim_repo = workflow
+        .get("repository")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let claim_path = workflow.get("path").and_then(Value::as_str).unwrap_or("");
+    let claim_ref = workflow.get("ref").and_then(Value::as_str).unwrap_or("");
+    if !repository_matches(claim_repo) || claim_path != WORKFLOW || claim_ref != want_ref {
+        return Err("release attestation is missing or mismatched".into());
+    }
+    if let Some(builder) = statement
+        .pointer("/predicate/runDetails/builder/id")
+        .and_then(Value::as_str)
+    {
+        let want = format!("{REPO_URL}/{WORKFLOW}@{want_ref}");
+        if builder != want {
+            return Err("release attestation is missing or mismatched".into());
+        }
+    }
+    if let Some(deps) = statement
+        .pointer("/predicate/buildDefinition/resolvedDependencies")
+        .and_then(Value::as_array)
+    {
+        let want = format!("git+{REPO_URL}@{want_ref}");
+        let matched = deps.iter().any(|dep| {
+            dep.get("uri")
+                .and_then(Value::as_str)
+                .is_some_and(|uri| uri == want)
+        });
+        if !deps.is_empty() && !matched {
             return Err("release attestation is missing or mismatched".into());
         }
     }
     Ok(())
 }
 
-/// Download `SHA256SUMS.txt` and the platform archive for `tag` and verify both.
-pub fn verify_release_downloads(tag: &str, archive_name: &str) -> Result<(), String> {
+fn repository_matches(claim: &str) -> bool {
+    claim == REPO_URL || claim == REPO
+}
+
+/// Download `SHA256SUMS.txt` and the platform archive, attest the checksum
+/// file, check the archive digest, and write both files into `dest_dir`.
+pub fn verify_release_downloads(
+    tag: &str,
+    archive_name: &str,
+    dest_dir: &Path,
+) -> Result<ReleaseFiles, String> {
     let sums_url = release_asset_url(tag, "SHA256SUMS.txt");
     let archive_url = release_asset_url(tag, archive_name);
-    let sums = crate::upgrade::download_allowed(&sums_url, 256 * 1024)?;
-    let archive = crate::upgrade::download_allowed(&archive_url, 32 * 1024 * 1024)?;
-    verify_downloaded_file(&sums, tag)?;
-    verify_downloaded_file(&archive, tag)?;
+    let sums = crate::upgrade::download_allowed(&sums_url, crate::upgrade::MAX_SUMS_BYTES)?;
+    let digest = hex_sha256(&sums);
+    let api = format!("https://api.github.com/repos/{REPO}/attestations/sha256:{digest}");
+    let body = fetch_attestation(&api, tag)?;
+    verify_sums_attestation(&sums, &body, tag)?;
+    let archive =
+        crate::upgrade::download_allowed(&archive_url, crate::upgrade::MAX_ARCHIVE_BYTES)?;
     if !checksum_lists_archive(&sums, archive_name, &archive) {
         return Err(format!("checksum mismatch for {archive_name}"));
     }
-    Ok(())
+    let sums_path = dest_dir.join("SHA256SUMS.txt");
+    let archive_path = dest_dir.join(archive_name);
+    std::fs::write(&sums_path, &sums)
+        .map_err(|e| format!("cannot write {}: {e}", sums_path.display()))?;
+    std::fs::write(&archive_path, &archive)
+        .map_err(|e| format!("cannot write {}: {e}", archive_path.display()))?;
+    Ok(ReleaseFiles {
+        archive: archive_path,
+        sums: sums_path,
+    })
 }
 
-fn verify_downloaded_file(bytes: &[u8], tag: &str) -> Result<(), String> {
-    let digest = hex_sha256(bytes);
-    let bundle = fetch_bundle(&digest)?;
-    verify_bundle(bytes, &bundle, REPO, WORKFLOW, tag)
-}
-
-fn fetch_bundle(digest_hex: &str) -> Result<String, String> {
-    let api = format!(
-        "https://api.github.com/repos/{REPO}/attestations/sha256:{digest_hex}?predicate_type=provenance"
-    );
-    let body = download_attestation_url(&api)?;
-    let parsed: Value = serde_json::from_slice(&body)
-        .map_err(|_| "release attestation is missing or mismatched".to_string())?;
-    let attestations = parsed
-        .get("attestations")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
-    let first = attestations
-        .first()
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
-    if let Some(bundle) = first.get("bundle").filter(|value| !value.is_null()) {
-        return serde_json::to_string(bundle)
-            .map_err(|_| "release attestation is missing or mismatched".to_string());
-    }
-    let bundle_url = first
-        .get("bundle_url")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
-    let blob = download_attestation_url(bundle_url)?;
-    let json = decode_bundle_blob(&blob)?;
-    String::from_utf8(json).map_err(|_| "release attestation is missing or mismatched".to_string())
-}
-
-fn decode_bundle_blob(blob: &[u8]) -> Result<Vec<u8>, String> {
-    if blob.first() == Some(&b'{') {
-        return Ok(blob.to_vec());
-    }
-    snap::raw::Decoder::new()
-        .decompress_vec(blob)
-        .map_err(|_| "release attestation is missing or mismatched".to_string())
-}
-
-fn download_attestation_url(url: &str) -> Result<Vec<u8>, String> {
-    crate::upgrade::download_checked(url, MAX_ATTESTATION_BYTES, allowed_attestation_url)
+fn fetch_attestation(url: &str, tag: &str) -> Result<Vec<u8>, String> {
+    crate::upgrade::download_checked(
+        url,
+        crate::upgrade::MAX_ATTESTATION_BYTES,
+        allowed_attestation_url,
+    )
+    .map_err(|_| api_error_message(tag))
 }
 
 fn allowed_attestation_url(url: &str) -> Result<(), String> {
@@ -160,13 +173,23 @@ fn allowed_attestation_url(url: &str) -> Result<(), String> {
     let api_ok = host == "api.github.com"
         && parsed
             .path()
-            .starts_with("/repos/fieldsintelligence/fi-auth/attestations/");
-    let blob_ok = host == "tmaproduction.blob.core.windows.net"
-        && parsed.path().starts_with("/attestations/");
-    if api_ok || blob_ok {
+            .starts_with("/repos/fieldsintelligence/fi-auth/attestations/sha256:");
+    if api_ok {
         Ok(())
     } else {
         Err(format!("refusing attestation URL {url}"))
+    }
+}
+
+fn api_error_message(tag: &str) -> String {
+    if cfg!(windows) {
+        format!(
+            "could not verify the release attestation from the GitHub API. Rerun the tools-page installer pinned to the tag: $env:FI_AUTH_VERSION = \"{tag}\"; irm https://fieldsintelligence.com/install/fi-auth.ps1 | iex"
+        )
+    } else {
+        format!(
+            "could not verify the release attestation from the GitHub API. Rerun the tools-page installer pinned to the tag: FI_AUTH_VERSION={tag} sh -c \"$(curl -fsSL https://fieldsintelligence.com/install/fi-auth.sh)\""
+        )
     }
 }
 

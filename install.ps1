@@ -17,6 +17,9 @@
 # Test seams (production defaults stay in force when these are unset):
 #   FI_AUTH_ARCH, FI_AUTH_DOWNLOAD_BASE, FI_AUTH_LATEST_URL
 #   FI_AUTH_INSTALL_LIB=1  Dot-source this file without running the installer.
+#   FI_AUTH_ARCHIVE, FI_AUTH_SUMS  Local archive and SHA256SUMS.txt from
+#                         --upgrade. When set, the installer re-checks the
+#                         checksum and does not download the archive again.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -464,8 +467,22 @@ function Invoke-FiAuthInstall {
 
         $archivePath = Join-Path $workdir $archive
         $sumsPath = Join-Path $workdir 'SHA256SUMS.txt'
-        Save-FiAuthDownload -Url "$base/$tag/$archive" -Destination $archivePath
-        Save-FiAuthDownload -Url "$base/$tag/SHA256SUMS.txt" -Destination $sumsPath
+        if (Test-FiAuthEnvSet 'FI_AUTH_ARCHIVE') {
+            if (-not (Test-FiAuthEnvSet 'FI_AUTH_SUMS')) {
+                Stop-FiAuthInstall 'FI_AUTH_ARCHIVE requires FI_AUTH_SUMS'
+            }
+            if ([string]::IsNullOrEmpty($env:FI_AUTH_ARCHIVE) -or -not (Test-Path -LiteralPath $env:FI_AUTH_ARCHIVE -PathType Leaf)) {
+                Stop-FiAuthInstall 'FI_AUTH_ARCHIVE is missing'
+            }
+            if ([string]::IsNullOrEmpty($env:FI_AUTH_SUMS) -or -not (Test-Path -LiteralPath $env:FI_AUTH_SUMS -PathType Leaf)) {
+                Stop-FiAuthInstall 'FI_AUTH_SUMS is missing'
+            }
+            Copy-Item -LiteralPath $env:FI_AUTH_ARCHIVE -Destination $archivePath
+            Copy-Item -LiteralPath $env:FI_AUTH_SUMS -Destination $sumsPath
+        } else {
+            Save-FiAuthDownload -Url "$base/$tag/$archive" -Destination $archivePath
+            Save-FiAuthDownload -Url "$base/$tag/SHA256SUMS.txt" -Destination $sumsPath
+        }
         Test-FiAuthChecksum -ArchivePath $archivePath -SumsPath $sumsPath -ArchiveName $archive
 
         $extractDir = Join-Path $workdir 'extract'

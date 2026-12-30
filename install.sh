@@ -17,6 +17,9 @@
 #   FI_AUTH_OS, FI_AUTH_ARCH, FI_AUTH_LONG_BIT, FI_AUTH_DOWNLOAD_BASE,
 #   FI_AUTH_LATEST_URL
 #   FI_AUTH_INSTALL_LIB=1  Source this file without running the installer.
+#   FI_AUTH_ARCHIVE, FI_AUTH_SUMS  Local archive and SHA256SUMS.txt from
+#                         --upgrade. When set, the installer re-checks the
+#                         checksum and does not download the archive again.
 
 set -eu
 
@@ -540,8 +543,22 @@ main() {
 	install_dir=${FI_AUTH_INSTALL_DIR:-$HOME/.local/bin}
 
 	workdir=$(mktemp -d)
-	download "$base/$tag/$archive" "$workdir/$archive"
-	download "$base/$tag/SHA256SUMS.txt" "$workdir/SHA256SUMS.txt"
+	if [ -n "${FI_AUTH_ARCHIVE:-}" ]; then
+		if [ -z "${FI_AUTH_SUMS:-}" ]; then
+			die "FI_AUTH_ARCHIVE requires FI_AUTH_SUMS"
+		fi
+		if [ ! -f "$FI_AUTH_ARCHIVE" ]; then
+			die "FI_AUTH_ARCHIVE is missing"
+		fi
+		if [ ! -f "$FI_AUTH_SUMS" ]; then
+			die "FI_AUTH_SUMS is missing"
+		fi
+		cp "$FI_AUTH_ARCHIVE" "$workdir/$archive"
+		cp "$FI_AUTH_SUMS" "$workdir/SHA256SUMS.txt"
+	else
+		download "$base/$tag/$archive" "$workdir/$archive"
+		download "$base/$tag/SHA256SUMS.txt" "$workdir/SHA256SUMS.txt"
+	fi
 	verify_checksum "$workdir/$archive" "$workdir/SHA256SUMS.txt" "$archive"
 
 	mkdir -p "$workdir/extract"

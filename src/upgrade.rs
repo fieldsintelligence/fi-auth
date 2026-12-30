@@ -2,11 +2,13 @@
 //!
 //! `--upgrade` resolves the latest GitHub Release tag, skips the reinstall
 //! when this binary is already that version, refuses a downgrade unless
-//! `--allow-downgrade` is set, refuses cargo installs, verifies the release
-//! attestation, and otherwise downloads the tag-pinned installer over HTTPS
-//! to a temp file and runs it with `FI_AUTH_INSTALL_DIR` set to this
-//! executable's directory. `--force` reinstalls when the latest release is
-//! the same version or newer. Provider files and tokens are not touched.
+//! `--allow-downgrade` is set, refuses cargo installs, verifies the GitHub
+//! attestation for `SHA256SUMS.txt`, downloads the platform archive once,
+//! and otherwise downloads the tag-pinned installer over HTTPS to a temp
+//! file and runs it with `FI_AUTH_INSTALL_DIR` set to this executable's
+//! directory and `FI_AUTH_ARCHIVE` / `FI_AUTH_SUMS` set to the verified
+//! local files. `--force` reinstalls when the latest release is the same
+//! version or newer. Provider files and tokens are not touched.
 //! The address guard does not apply: this command sends no tokens.
 
 use std::io::Write;
@@ -23,6 +25,18 @@ pub const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 10;
 pub const DOWNLOAD_TOTAL_TIMEOUT_SECS: u64 = 120;
 /// Size cap for the installer script.
 pub const MAX_INSTALLER_BYTES: u64 = 1024 * 1024;
+/// Size cap for `SHA256SUMS.txt`.
+pub const MAX_SUMS_BYTES: u64 = 256 * 1024;
+/// Size cap for the platform release archive.
+pub const MAX_ARCHIVE_BYTES: u64 = 32 * 1024 * 1024;
+/// Size cap for a GitHub attestations API response.
+pub const MAX_ATTESTATION_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Verified local release files passed to the installer.
+pub struct VerifiedRelease {
+    pub archive: PathBuf,
+    pub sums: PathBuf,
+}
 
 const CARGO_REFUSAL: &str = "installed by cargo; run: cargo install fi-auth --force";
 const MAX_REDIRECTS: usize = 8;
@@ -34,13 +48,15 @@ pub trait UpgradeHost {
     fn cargo_home(&self) -> Option<PathBuf>;
     fn home_dir(&self) -> Option<PathBuf>;
     fn latest_release_tag(&self) -> Result<String, String>;
-    fn verify_release(&self, tag: &str) -> Result<(), String>;
+    fn verify_release(&self, tag: &str, dest_dir: &Path) -> Result<VerifiedRelease, String>;
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String>;
     fn run_installer(
         &self,
         script: &Path,
         install_dir: &Path,
         version_tag: &str,
+        archive: &Path,
+        sums: &Path,
     ) -> Result<i32, String>;
     fn installed_binary_version(&self, bin: &Path) -> Result<String, String>;
 }
@@ -71,9 +87,13 @@ impl UpgradeHost for SystemHost {
         resolve_latest_tag(LATEST_RELEASE_URL)
     }
 
-    fn verify_release(&self, tag: &str) -> Result<(), String> {
+    fn verify_release(&self, tag: &str, dest_dir: &Path) -> Result<VerifiedRelease, String> {
         let archive = crate::attest::platform_archive_name(tag)?;
-        crate::attest::verify_release_downloads(tag, &archive)
+        let files = crate::attest::verify_release_downloads(tag, &archive, dest_dir)?;
+        Ok(VerifiedRelease {
+            archive: files.archive,
+            sums: files.sums,
+        })
     }
 
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String> {
@@ -85,8 +105,10 @@ impl UpgradeHost for SystemHost {
         script: &Path,
         install_dir: &Path,
         version_tag: &str,
+        archive: &Path,
+        sums: &Path,
     ) -> Result<i32, String> {
-        run_installer(script, install_dir, version_tag)
+        run_installer(script, install_dir, version_tag, Some(archive), Some(sums))
     }
 
     fn installed_binary_version(&self, bin: &Path) -> Result<String, String> {
@@ -295,18 +317,18 @@ fn run_inner(
         std::cmp::Ordering::Less | std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
     }
 
-    host.verify_release(&latest_tag)?;
-
     let install_dir = exe
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .ok_or_else(|| "this executable has no parent directory".to_string())?
         .to_path_buf();
 
+    let tmp = private_tempdir()?;
+    let verified = host.verify_release(&latest_tag, tmp.path())?;
+
     let url = installer_url(&latest_tag)?;
     allowed_upgrade_url(&url)?;
 
-    let tmp = private_tempdir()?;
     let script_name = if cfg!(windows) {
         "fi-auth-install.ps1"
     } else {
@@ -318,7 +340,13 @@ fn run_inner(
         return Err("installer download did not produce a file".into());
     }
 
-    let installer_code = host.run_installer(&script, &install_dir, &latest_tag)?;
+    let installer_code = host.run_installer(
+        &script,
+        &install_dir,
+        &latest_tag,
+        &verified.archive,
+        &verified.sums,
+    )?;
     if installer_code != 0 {
         let _ = writeln!(stderr, "fi-auth: upgrade failed");
         return Ok(installer_code);
@@ -534,6 +562,8 @@ fn download_one_hop_curl(url: &str, max_bytes: u64) -> Result<DownloadHop, Strin
             &max_bytes.to_string(),
             "--max-redirs",
             "0",
+            "-A",
+            concat!("fi-auth/", env!("CARGO_PKG_VERSION")),
             "-D",
         ])
         .arg(&header_path)
@@ -660,13 +690,36 @@ fn installed_version_matches_tag(version_line: &str, tag: &str) -> bool {
     strip_v(version) == strip_v(tag)
 }
 
-fn run_installer(script: &Path, install_dir: &Path, version_tag: &str) -> Result<i32, String> {
+/// Run the installer with the verified local archive and checksum file.
+pub fn run_installer_with_local_files(
+    script: &Path,
+    install_dir: &Path,
+    version_tag: &str,
+    archive: &Path,
+    sums: &Path,
+) -> Result<i32, String> {
+    run_installer(script, install_dir, version_tag, Some(archive), Some(sums))
+}
+
+fn run_installer(
+    script: &Path,
+    install_dir: &Path,
+    version_tag: &str,
+    archive: Option<&Path>,
+    sums: Option<&Path>,
+) -> Result<i32, String> {
     let mut cmd = installer_command(script)?;
     cmd.env("FI_AUTH_INSTALL_DIR", install_dir);
     cmd.env("FI_AUTH_VERSION", version_tag);
     cmd.env_remove("FI_AUTH_DOWNLOAD_BASE");
     cmd.env_remove("FI_AUTH_LATEST_URL");
     cmd.env_remove("FI_AUTH_INSTALL_LIB");
+    cmd.env_remove("FI_AUTH_ARCHIVE");
+    cmd.env_remove("FI_AUTH_SUMS");
+    if let (Some(archive), Some(sums)) = (archive, sums) {
+        cmd.env("FI_AUTH_ARCHIVE", archive);
+        cmd.env("FI_AUTH_SUMS", sums);
+    }
     let status = cmd
         .status()
         .map_err(|e| format!("cannot run the installer: {e}"))?;

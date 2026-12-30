@@ -83,7 +83,9 @@ function Clear-FiAuthTestEnv {
             'FI_AUTH_ARCH',
             'FI_AUTH_DOWNLOAD_BASE',
             'FI_AUTH_LATEST_URL',
-            'FI_AUTH_INSTALL_LIB'
+            'FI_AUTH_INSTALL_LIB',
+            'FI_AUTH_ARCHIVE',
+            'FI_AUTH_SUMS'
         )) {
         if (Test-Path -LiteralPath "Env:$name") {
             Remove-Item -LiteralPath "Env:$name"
@@ -106,6 +108,8 @@ function Invoke-Lib {
             'FI_AUTH_DOWNLOAD_BASE',
             'FI_AUTH_LATEST_URL',
             'FI_AUTH_INSTALL_LIB',
+            'FI_AUTH_ARCHIVE',
+            'FI_AUTH_SUMS',
             'LOCALAPPDATA'
         )) {
         if (Test-Path -LiteralPath "Env:$name") {
@@ -178,6 +182,8 @@ function Invoke-Installer {
         'FI_AUTH_DOWNLOAD_BASE',
         'FI_AUTH_LATEST_URL',
         'FI_AUTH_INSTALL_LIB',
+        'FI_AUTH_ARCHIVE',
+        'FI_AUTH_SUMS',
         'PATH',
         'LOCALAPPDATA'
     )
@@ -566,6 +572,54 @@ function Test-ChecksumPassAndFailClosed {
     Pass-Test 'checksum verification fails closed on mismatch and missing entry'
 }
 
+function Test-UpgradeLocalArchiveSkipsDownload {
+    Setup-ReleaseTree
+    $installDir = Join-Path $WorkDir 'prefix-local-upgrade\bin'
+    $tagDir = Join-Path $WorkDir "releases\download\$PinTag"
+    $archive = Join-Path $tagDir $ArchiveName
+    $sums = Join-Path $tagDir 'SHA256SUMS.txt'
+    $pathWithoutInstall = [System.IO.Path]::GetTempPath().TrimEnd('\', '/')
+    $r = Invoke-Installer -EnvVars @{
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = 'http://127.0.0.1:1/should-not-be-called'
+        FI_AUTH_INSTALL_DIR   = $installDir
+        FI_AUTH_ARCHIVE       = $archive
+        FI_AUTH_SUMS          = $sums
+        PATH                  = $pathWithoutInstall
+    }
+    if ($r.ExitCode -ne 0) {
+        Fail-Test "local archive install failed: $($r.Combined)"
+    }
+    $bin = Join-Path $installDir 'fi-auth.exe'
+    if (-not (Test-Path -LiteralPath $bin -PathType Leaf)) {
+        Fail-Test 'local archive install did not produce fi-auth.exe'
+    }
+    $got = [System.IO.File]::ReadAllText($bin)
+    Assert-Contains $got 'windows-x86' 'local archive install used FI_AUTH_ARCHIVE'
+    Pass-Test 'FI_AUTH_ARCHIVE installs without a second archive download'
+
+    [System.IO.File]::AppendAllText($archive, 'tampered')
+    $badDir = Join-Path $WorkDir 'prefix-local-mismatch\bin'
+    $r = Invoke-Installer -EnvVars @{
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = 'http://127.0.0.1:1/should-not-be-called'
+        FI_AUTH_INSTALL_DIR   = $badDir
+        FI_AUTH_ARCHIVE       = $archive
+        FI_AUTH_SUMS          = $sums
+        PATH                  = $pathWithoutInstall
+    }
+    if ($r.ExitCode -eq 0) {
+        Fail-Test 'checksum mismatch on the local archive should fail closed'
+    }
+    Assert-Contains $r.Combined 'checksum mismatch' 'local archive mismatch message'
+    if (Test-Path -LiteralPath (Join-Path $badDir 'fi-auth.exe')) {
+        Fail-Test 'mismatched local archive must not install'
+    }
+    Pass-Test 'FI_AUTH_ARCHIVE checksum mismatch fails closed'
+}
+
 # ---------------------------------------------------------------- install
 
 function Test-LocalArchiveInstall {
@@ -810,6 +864,7 @@ try {
     Test-VersionPinningAndInvalid
     Test-ChecksumPassAndFailClosed
     Test-LocalArchiveInstall
+    Test-UpgradeLocalArchiveSkipsDownload
     Test-InstallChecksumMismatchDoesNotInstall
     Test-InstallChecksumMismatchLeavesExistingBinary
     Test-LockedExeRenameAside

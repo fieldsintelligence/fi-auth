@@ -289,6 +289,50 @@ test_missing_hash_tool() {
 
 # ---------------------------------------------------------------- install
 
+test_upgrade_local_archive_skips_download() {
+	setup_release_tree
+	home="$WORKDIR/home-local-upgrade"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/prefix-local-upgrade/bin"
+	tag_dir="$WORKDIR/releases/download/$PIN_TAG"
+	archive="$tag_dir/fi-auth-${PIN_TAG}-x86_64-unknown-linux-musl.tar.gz"
+	# A download base that cannot be fetched proves the installer used the local files.
+	HOME="$home" \
+		PATH="/usr/bin:/bin" \
+		SHELL="/bin/zsh" \
+		FI_AUTH_VERSION="$PIN_TAG" \
+		FI_AUTH_OS=Linux \
+		FI_AUTH_ARCH=x86_64 \
+		FI_AUTH_DOWNLOAD_BASE="file://$WORKDIR/missing-download-base" \
+		FI_AUTH_INSTALL_DIR="$install_dir" \
+		FI_AUTH_ARCHIVE="$archive" \
+		FI_AUTH_SUMS="$tag_dir/SHA256SUMS.txt" \
+		sh "$INSTALL_SH" >"$WORKDIR/local-upgrade.out"
+	got=$("$install_dir/fi-auth")
+	assert_contains "$got" 'linux-x86' 'local archive install used FI_AUTH_ARCHIVE'
+	pass 'FI_AUTH_ARCHIVE installs without a second archive download'
+
+	printf 'tampered\n' >>"$archive"
+	bad_dir="$WORKDIR/prefix-local-mismatch/bin"
+	if err=$(
+		HOME="$home" \
+			PATH="/usr/bin:/bin" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="file://$WORKDIR/missing-download-base" \
+			FI_AUTH_INSTALL_DIR="$bad_dir" \
+			FI_AUTH_ARCHIVE="$archive" \
+			FI_AUTH_SUMS="$tag_dir/SHA256SUMS.txt" \
+			sh "$INSTALL_SH" 2>&1
+	); then
+		fail 'checksum mismatch on the local archive should fail closed'
+	fi
+	assert_contains "$err" 'checksum mismatch' 'local archive mismatch message'
+	[ ! -e "$bad_dir/fi-auth" ] || fail 'mismatched local archive must not install'
+	pass 'FI_AUTH_ARCHIVE checksum mismatch fails closed'
+}
+
 test_existing_install_dir_keeps_its_mode() {
 	setup_release_tree
 	home="$WORKDIR/home-mode"
@@ -890,6 +934,7 @@ test_checksum_pass_and_fail_closed
 test_missing_hash_tool
 test_local_archive_install
 test_existing_install_dir_keeps_its_mode
+test_upgrade_local_archive_skips_download
 test_mapping_selects_archive
 test_install_checksum_mismatch_does_not_install
 test_install_checksum_mismatch_leaves_existing_binary

@@ -1,9 +1,8 @@
 //! Offline checks of GitHub artifact attestation verification.
 //!
-//! The fixture is a public ripgrep release archive and its Sigstore bundle.
-//! fi-auth verification pins this repository's release workflow; the fixture
-//! proves the same verifier accepts a matching workflow identity and rejects
-//! a different tag.
+//! Fixtures are recorded API responses shaped like
+//! `GET /repos/fieldsintelligence/fi-auth/attestations/sha256:<digest>`.
+//! No network.
 
 use std::path::PathBuf;
 
@@ -13,48 +12,73 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-#[test]
-fn matching_workflow_identity_verifies_the_fixture_archive() {
-    let artifact = std::fs::read(fixture("ripgrep-16.0.0-aarch64-apple-darwin.tar.gz")).unwrap();
-    let bundle = std::fs::read_to_string(fixture("ripgrep.bundle.json")).unwrap();
-    fi_auth::attest::verify_bundle(
-        &artifact,
-        &bundle,
-        "BurntSushi/ripgrep",
-        ".github/workflows/release.yml",
-        "16.0.0",
-    )
-    .unwrap();
+fn sums() -> Vec<u8> {
+    std::fs::read(fixture("SHA256SUMS.txt")).unwrap()
+}
+
+fn api(name: &str) -> Vec<u8> {
+    std::fs::read(fixture(name)).unwrap()
 }
 
 #[test]
-fn attestation_for_a_different_tag_is_rejected() {
-    let artifact = std::fs::read(fixture("ripgrep-16.0.0-aarch64-apple-darwin.tar.gz")).unwrap();
-    let bundle = std::fs::read_to_string(fixture("ripgrep.bundle.json")).unwrap();
-    let err = fi_auth::attest::verify_bundle(
-        &artifact,
-        &bundle,
-        "BurntSushi/ripgrep",
-        ".github/workflows/release.yml",
-        "0.0.0",
-    )
-    .unwrap_err();
+fn matching_sums_attestation_is_accepted() {
+    fi_auth::attest::verify_sums_attestation(&sums(), &api("success.json"), "v0.5.1").unwrap();
+}
+
+#[test]
+fn missing_attestation_is_rejected() {
+    let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("missing.json"), "v0.5.1")
+        .unwrap_err();
+    assert!(
+        err.contains("missing") || err.contains("attestation"),
+        "{err}"
+    );
+}
+
+#[test]
+fn attestation_for_the_wrong_repository_is_rejected() {
+    let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("wrong-repo.json"), "v0.5.1")
+        .unwrap_err();
     assert!(!err.is_empty(), "{err}");
 }
 
 #[test]
-fn tampered_archive_bytes_are_rejected() {
-    let mut artifact =
-        std::fs::read(fixture("ripgrep-16.0.0-aarch64-apple-darwin.tar.gz")).unwrap();
-    artifact[0] ^= 0xff;
-    let bundle = std::fs::read_to_string(fixture("ripgrep.bundle.json")).unwrap();
-    let err = fi_auth::attest::verify_bundle(
-        &artifact,
-        &bundle,
-        "BurntSushi/ripgrep",
-        ".github/workflows/release.yml",
-        "16.0.0",
-    )
-    .unwrap_err();
+fn attestation_for_the_wrong_workflow_is_rejected() {
+    let err =
+        fi_auth::attest::verify_sums_attestation(&sums(), &api("wrong-workflow.json"), "v0.5.1")
+            .unwrap_err();
+    assert!(!err.is_empty(), "{err}");
+}
+
+#[test]
+fn attestation_for_the_wrong_ref_is_rejected() {
+    let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("wrong-ref.json"), "v0.5.1")
+        .unwrap_err();
+    assert!(!err.is_empty(), "{err}");
+}
+
+#[test]
+fn attestation_with_the_wrong_subject_digest_is_rejected() {
+    let err =
+        fi_auth::attest::verify_sums_attestation(&sums(), &api("wrong-subject.json"), "v0.5.1")
+            .unwrap_err();
+    assert!(!err.is_empty(), "{err}");
+}
+
+#[test]
+fn attestation_api_error_asks_to_rerun_the_pinned_installer() {
+    let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("api-error.json"), "v0.5.1")
+        .unwrap_err();
+    assert!(err.contains("FI_AUTH_VERSION=v0.5.1"), "{err}");
+    if cfg!(windows) {
+        assert!(err.contains("fi-auth.ps1"), "{err}");
+    } else {
+        assert!(err.contains("fi-auth.sh"), "{err}");
+    }
+}
+
+#[test]
+fn unparseable_attestation_response_is_rejected() {
+    let err = fi_auth::attest::verify_sums_attestation(&sums(), b"not-json", "v0.5.1").unwrap_err();
     assert!(!err.is_empty(), "{err}");
 }

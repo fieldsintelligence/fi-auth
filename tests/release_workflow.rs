@@ -410,6 +410,32 @@ fn dispatch_publish_crate_defaults_to_false() {
     );
 }
 
+/// PASS: tags containing `-` are GitHub pre-releases and skip crates.io.
+#[test]
+fn hyphen_tags_skip_crates_io_and_are_prereleases() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish = job(&js, "publish-crate");
+    let gate = sig(publish)
+        .into_iter()
+        .find(|l| l.starts_with("if:"))
+        .unwrap_or_default();
+    assert!(
+        gate.contains("contains(needs.resolve-tag.outputs.tag, '-')")
+            || gate.contains("contains(needs.resolve-tag.outputs.tag, \"-\")"),
+        "PASS needs publish-crate to skip tags containing '-': {gate}"
+    );
+    assert!(
+        gate.contains('!') || gate.contains("!contains"),
+        "PASS needs the hyphen check to skip publish: {gate}"
+    );
+    let release_job = job(&js, "publish-release").join("\n");
+    assert!(
+        release_job.contains("--prerelease"),
+        "PASS needs hyphen tags to create a GitHub pre-release"
+    );
+}
+
 /// PASS: `publish-crate` exists, needs `resolve-tag` and `publish-release`,
 /// and is gated on a `v*` tag push or opt-in `inputs.publish_crate`.
 #[test]
