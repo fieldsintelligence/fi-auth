@@ -13,7 +13,12 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn sums() -> Vec<u8> {
-    std::fs::read(fixture("SHA256SUMS.txt")).unwrap()
+    let bytes = std::fs::read(fixture("SHA256SUMS.txt")).unwrap();
+    assert!(
+        !bytes.contains(&b'\r'),
+        "SHA256SUMS.txt fixture must stay LF so its digest matches the recorded attestation"
+    );
+    bytes
 }
 
 fn api(name: &str) -> Vec<u8> {
@@ -69,10 +74,11 @@ fn attestation_with_the_wrong_subject_digest_is_rejected() {
 fn attestation_api_error_asks_to_rerun_the_pinned_installer() {
     let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("api-error.json"), "v0.5.1")
         .unwrap_err();
-    assert!(err.contains("FI_AUTH_VERSION=v0.5.1"), "{err}");
     if cfg!(windows) {
+        assert!(err.contains("$env:FI_AUTH_VERSION = \"v0.5.1\""), "{err}");
         assert!(err.contains("fi-auth.ps1"), "{err}");
     } else {
+        assert!(err.contains("FI_AUTH_VERSION=v0.5.1"), "{err}");
         assert!(err.contains("fi-auth.sh"), "{err}");
     }
 }

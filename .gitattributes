@@ -2,3 +2,6 @@
 # checks out with CRLF.
 *.sh text eol=lf
 *.ps1 text eol=lf
+# Attestation fixtures are hashed as exact bytes. Keep them LF so a
+# Windows checkout does not change the SHA256SUMS.txt digest.
+tests/fixtures/** -text
