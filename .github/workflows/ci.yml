@@ -96,6 +96,12 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Assign fake-IP DNS address
+        run: |
+          set -euo pipefail
+          # Guard tests pin HTTP to 198.18.0.0/15, which the classifier allows.
+          sudo ip addr add 198.18.128.7/32 dev lo 2>/dev/null || ip addr show dev lo | grep -q '198.18.128.7'
+
       - name: Test against an unlocked Secret Service
         run: |
           set -euo pipefail
@@ -195,6 +201,22 @@ jobs:
       - name: Clippy
         shell: pwsh
         run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Assign fake-IP DNS address
+        shell: pwsh
+        run: |
+          $alias = 'Loopback Pseudo-Interface 1'
+          $found = Get-NetIPInterface -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.InterfaceAlias -like '*Loopback*' } |
+            Select-Object -First 1
+          if ($null -ne $found) { $alias = $found.InterfaceAlias }
+          netsh interface ipv4 add address $alias 198.18.128.7 255.255.255.255 | Out-Null
+          $bound = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -eq '198.18.128.7' }
+          if ($null -eq $bound) {
+            Write-Error "failed to assign 198.18.128.7 on $alias"
+            exit 1
+          }
 
       - name: Test against Windows Credential Manager
         shell: pwsh

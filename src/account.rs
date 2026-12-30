@@ -110,7 +110,7 @@ pub fn open_self_service_flow(
     connector: &dyn Connector,
     err: &mut dyn Write,
 ) -> Result<(), String> {
-    preflight::run(&[url.as_str()], resolver, connector, err)?;
+    let _pins = preflight::run(&[url.as_str()], resolver, connector, err)?;
     match opener.open(url.as_str()) {
         Ok(()) => {
             let _ = writeln!(err, "fi-auth: opening your browser to {flow}");
@@ -236,15 +236,15 @@ fn open_login_first_flow(
     connector: &dyn Connector,
     err: &mut dyn Write,
 ) -> Result<(), String> {
-    preflight::run(
+    let pins = preflight::run(
         &[cfg.issuer.as_str(), url.as_str()],
         resolver,
         connector,
         err,
     )?;
-    let client = oidc::http_client()?;
+    let client = oidc::http_client_pinned(&pins)?;
     let endpoints = oidc::fetch_discovery(&client, &cfg.issuer)?;
-    preflight_authorize(&cfg.issuer, &endpoints, resolver, connector, err)?;
+    let _authorize_pins = preflight_authorize(&cfg.issuer, &endpoints, resolver, connector, err)?;
 
     let issuer: Url = cfg
         .issuer
@@ -319,11 +319,11 @@ fn preflight_authorize(
     resolver: &dyn Resolver,
     connector: &dyn Connector,
     diag: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<Vec<preflight::HostPin>, String> {
     let issuer_host = preflight::host_key(issuer)?;
     let authorize_host = preflight::host_key(endpoints.authorization_endpoint.as_str())?;
     if authorize_host == issuer_host {
-        return Ok(());
+        return Ok(Vec::new());
     }
     preflight::run(
         &[endpoints.authorization_endpoint.as_str()],

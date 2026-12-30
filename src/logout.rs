@@ -125,10 +125,11 @@ fn remote_logout(
         .map(cache::read_stored_tokens)
         .unwrap_or_default();
 
-    if let Err(e) = preflight::run(&[&config.issuer], resolver, connector, err) {
-        return Some(redact(&plain_reason(e), &refresh, &stored));
-    }
-    let client = match oidc::http_client() {
+    let mut pins = match preflight::run(&[&config.issuer], resolver, connector, err) {
+        Ok(pins) => pins,
+        Err(e) => return Some(redact(&plain_reason(e), &refresh, &stored)),
+    };
+    let client = match oidc::http_client_pinned(&pins) {
         Ok(client) => client,
         Err(e) => return Some(redact(&plain_reason(e), &refresh, &stored)),
     };
@@ -149,7 +150,24 @@ fn remote_logout(
         }
         Some(endpoint) => match ensure_host(&config.issuer, endpoint, resolver, connector, err) {
             Err(e) => problems.push(plain_reason(e)),
-            Ok(()) => {
+            Ok(extra) => {
+                pins.extend(extra);
+                let client = match oidc::http_client_pinned(&pins) {
+                    Ok(client) => client,
+                    Err(e) => {
+                        problems.push(plain_reason(e));
+                        end_browser_session(
+                            config,
+                            &endpoints,
+                            stored.id_token.as_deref(),
+                            opener,
+                            resolver,
+                            connector,
+                            err,
+                        );
+                        return Some(redact(&problems.join("; "), &refresh, &stored));
+                    }
+                };
                 if let Some(token) = &refresh {
                     if let Err(e) = oidc::revoke_token(
                         &client,
@@ -243,11 +261,11 @@ fn ensure_host(
     resolver: &dyn Resolver,
     connector: &dyn Connector,
     err: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<Vec<preflight::HostPin>, String> {
     let issuer_host = preflight::host_key(issuer)?;
     let endpoint_host = preflight::host_key(endpoint.as_str())?;
     if endpoint_host == issuer_host {
-        return Ok(());
+        return Ok(Vec::new());
     }
     preflight::run(&[endpoint.as_str()], resolver, connector, err)
 }

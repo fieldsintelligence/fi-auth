@@ -103,11 +103,28 @@ fn optional_endpoint(raw: Option<String>, what: &str) -> Result<Option<Url>, Str
 
 /// HTTP client: no redirects, bounded timeouts, rustls.
 pub fn http_client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
+    http_client_pinned(&[])
+}
+
+/// [`http_client`] pinned to the addresses the guard checked.
+///
+/// Each named host is resolved only from `pins`. TLS verification and SNI
+/// still use the URL hostname. Redirects stay disabled.
+pub fn http_client_pinned(
+    pins: &[crate::preflight::HostPin],
+) -> Result<reqwest::blocking::Client, String> {
+    let mut builder = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!("fi-auth/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("fi-auth/", env!("CARGO_PKG_VERSION")));
+    for pin in pins {
+        if pin.host.is_empty() || pin.addrs.is_empty() {
+            continue;
+        }
+        builder = builder.resolve_to_addrs(&pin.host, &pin.addrs);
+    }
+    builder
         .build()
         .map_err(|e| format!("cannot build HTTP client: {e}"))
 }

@@ -1,7 +1,6 @@
 //! Address-guard scope and 198.18.0.0/15 fake-IP DNS.
 //!
 //! Fakes only: no public DNS and no public TCP. Synthetic addresses.
-#![cfg(unix)]
 mod common;
 
 use common::{browse, discovery_doc, MockServer};
@@ -17,14 +16,12 @@ use fi_auth::store::MemoryStore;
 use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, SocketAddr, TcpListener};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
 const HOST: &str = "ai.fieldsintelligence.com";
 const ISSUER: &str = "https://ai.fieldsintelligence.com/application/o/fi-auth/";
-const PUBLIC: &str = "209.97.151.153";
 const FAKE_IP: &str = "198.18.128.7";
 const NOW: u64 = 2_000_000_000;
 const OLD_AT: &str = "synthetic-old-access-token";
@@ -251,7 +248,11 @@ fn write_expired_cache(dir: &Path) -> PathBuf {
         serde_json::json!({"access_token": OLD_AT, "expires_at": NOW - 10}).to_string(),
     )
     .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     path
 }
 
@@ -462,11 +463,10 @@ fn login_rejects_each_blocked_range() {
 
 #[test]
 fn login_accepts_198_18_fake_ip_and_a_public_address() {
+    // After the guard, the client is pinned to the checked address. The mock
+    // listens on FAKE_IP, so the success path uses that bindable address.
+    // Classification of other public and 198.18 addresses is in preflight.rs.
     run_login_accept(FAKE_IP);
-    run_login_accept("198.18.0.0");
-    run_login_accept("198.19.255.255");
-    run_login_accept("::ffff:198.18.128.7");
-    run_login_accept(PUBLIC);
 }
 
 #[test]
@@ -507,33 +507,32 @@ fn token_refresh_rejects_each_blocked_range() {
 
 #[test]
 fn token_refresh_accepts_198_18_fake_ip_and_a_public_address() {
-    for addr in [FAKE_IP, "198.18.0.0", "198.19.255.255", PUBLIC] {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = write_expired_cache(dir.path());
-        let store = MemoryStore::with(OLD_RT);
-        let server = refresh_idp();
-        let issuer = format!("{}/application/o/fi-auth/", server.base);
-        let resolver = HostAsResolver::new(addr);
-        let mut diag = Vec::new();
-        let got = run_print_with(
-            &cache,
-            &login_cfg(&issuer),
-            &store,
-            NOW,
-            REFRESH_BUDGET,
-            &resolver,
-            &NoConnector,
-            &mut diag,
-        )
-        .unwrap_or_else(|e| panic!("{addr}: {e}"));
-        assert_eq!(got, NEW_AT, "{addr}");
-        let stderr = String::from_utf8(diag).unwrap();
-        assert!(
-            !stderr.contains("warning:"),
-            "{addr}: 198.18 and public must not warn: {stderr}"
-        );
-        server.join();
-    }
+    let addr = FAKE_IP;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = write_expired_cache(dir.path());
+    let store = MemoryStore::with(OLD_RT);
+    let server = refresh_idp();
+    let issuer = format!("{}/application/o/fi-auth/", server.base);
+    let resolver = HostAsResolver::new(addr);
+    let mut diag = Vec::new();
+    let got = run_print_with(
+        &cache,
+        &login_cfg(&issuer),
+        &store,
+        NOW,
+        REFRESH_BUDGET,
+        &resolver,
+        &NoConnector,
+        &mut diag,
+    )
+    .unwrap_or_else(|e| panic!("{addr}: {e}"));
+    assert_eq!(got, NEW_AT, "{addr}");
+    let stderr = String::from_utf8(diag).unwrap();
+    assert!(
+        !stderr.contains("warning:"),
+        "{addr}: 198.18 and public must not warn: {stderr}"
+    );
+    server.join();
 }
 
 #[test]
@@ -545,7 +544,11 @@ fn token_cache_hit_does_not_resolve_the_issuer() {
         serde_json::json!({"access_token": OLD_AT, "expires_at": NOW + 3600}).to_string(),
     )
     .unwrap();
-    fs::set_permissions(&cache, fs::Permissions::from_mode(0o600)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let store = MemoryStore::default();
     store
         .unavailable
@@ -581,7 +584,11 @@ fn logout_rejects_each_blocked_range() {
             serde_json::json!({"access_token": OLD_AT, "expires_at": 1}).to_string(),
         )
         .unwrap();
-        fs::set_permissions(&cache, fs::Permissions::from_mode(0o600)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&cache, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         let store = MemoryStore::with(OLD_RT);
         let resolver = FixedResolver::new(addr);
         let down = DownConnector;
@@ -611,44 +618,48 @@ fn logout_rejects_each_blocked_range() {
 
 #[test]
 fn logout_accepts_198_18_fake_ip_and_a_public_address() {
-    for addr in [FAKE_IP, "198.18.0.0", "198.19.255.255", PUBLIC] {
-        let server = logout_idp();
-        let issuer = format!("{}/application/o/fields/", server.base);
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("token.json");
-        fs::write(
-            &cache,
-            serde_json::json!({"access_token": OLD_AT, "expires_at": 1, "id_token": "synthetic.id"}).to_string(),
-        )
-        .unwrap();
+    let addr = FAKE_IP;
+    let server = logout_idp();
+    let issuer = format!("{}/application/o/fields/", server.base);
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("token.json");
+    fs::write(
+        &cache,
+        serde_json::json!({"access_token": OLD_AT, "expires_at": 1, "id_token": "synthetic.id"})
+            .to_string(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&cache, fs::Permissions::from_mode(0o600)).unwrap();
-        let store = MemoryStore::with(OLD_RT);
-        let resolver = HostAsResolver::new(addr);
-        let mut err = Vec::new();
-        let ok = logout_command(
-            &login_cfg(&issuer),
-            Some(&cache),
-            &store,
-            false,
-            &Quiet,
-            &resolver,
-            &NoConnector,
-            &mut err,
-        );
-        let stderr = String::from_utf8(err).unwrap();
-        assert!(ok, "{addr}: {stderr}");
-        assert!(
-            !stderr.contains("private or mesh") && !stderr.contains(REVOKE_INCOMPLETE),
-            "{addr}: {stderr}"
-        );
-        let requests = server.finish();
-        assert!(
-            requests
-                .iter()
-                .any(|r| r.method == "POST" && r.target.starts_with("/application/o/revoke/")),
-            "{addr}: logout did not revoke: {requests:?}"
-        );
     }
+    let store = MemoryStore::with(OLD_RT);
+    let resolver = HostAsResolver::new(addr);
+    let mut err = Vec::new();
+    let ok = logout_command(
+        &login_cfg(&issuer),
+        Some(&cache),
+        &store,
+        false,
+        &Quiet,
+        &resolver,
+        &NoConnector,
+        &mut err,
+    );
+    let stderr = String::from_utf8(err).unwrap();
+    assert!(ok, "{addr}: {stderr}");
+    assert!(
+        !stderr.contains("private or mesh") && !stderr.contains(REVOKE_INCOMPLETE),
+        "{addr}: {stderr}"
+    );
+    let requests = server.finish();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.method == "POST" && r.target.starts_with("/application/o/revoke/")),
+        "{addr}: logout did not revoke: {requests:?}"
+    );
 }
 
 #[test]

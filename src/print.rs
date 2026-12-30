@@ -4,8 +4,8 @@
 use crate::cache::{read_valid_token, write_cache, PrintError};
 use crate::config::OidcConfig;
 use crate::oidc::{
-    check_access_token, fetch_discovery_within, http_client, refresh_grant, AccessTokenCheck,
-    RefreshError,
+    check_access_token, fetch_discovery_within, http_client_pinned, refresh_grant,
+    AccessTokenCheck, RefreshError,
 };
 use crate::preflight::{self, Connector, Resolver};
 use crate::store::SecretStore;
@@ -167,22 +167,25 @@ pub fn run_print_with(
         .map_err(|_| PrintError::KeychainUnavailable)?
         .ok_or(PrintError::NotLoggedIn)?;
 
-    preflight::run(&[&config.issuer], resolver, connector, diag).map_err(failed)?;
+    let mut pins = preflight::run(&[&config.issuer], resolver, connector, diag).map_err(failed)?;
 
-    let client = http_client().map_err(failed)?;
+    let client = http_client_pinned(&pins).map_err(failed)?;
     let endpoints =
         fetch_discovery_within(&client, &config.issuer, remaining(deadline)?).map_err(failed)?;
     let issuer_host = preflight::host_key(&config.issuer).map_err(failed)?;
     let token_host = preflight::host_key(endpoints.token_endpoint.as_str()).map_err(failed)?;
     if token_host != issuer_host {
-        preflight::run(
-            &[endpoints.token_endpoint.as_str()],
-            resolver,
-            connector,
-            diag,
-        )
-        .map_err(failed)?;
+        pins.extend(
+            preflight::run(
+                &[endpoints.token_endpoint.as_str()],
+                resolver,
+                connector,
+                diag,
+            )
+            .map_err(failed)?,
+        );
     }
+    let client = http_client_pinned(&pins).map_err(failed)?;
     let tokens = match refresh_grant(
         &client,
         &endpoints.token_endpoint,

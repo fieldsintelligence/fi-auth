@@ -469,7 +469,7 @@ fn check_one(
     resolver: &dyn Resolver,
     connector: &dyn Connector,
     err: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<HostPin, String> {
     // A literal is still classified. Only the DNS lookup is skipped.
     let addrs = match target.literal {
         Some(addr) => vec![addr],
@@ -487,7 +487,8 @@ fn check_one(
     // Hard-private wins over mesh and public, and must not open a socket.
     if classes.iter().copied().any(is_hard) {
         let addr = deciding_addr(&addrs, &classes);
-        return apply(verdict(&classes, false, &target.host, addr), err);
+        apply(verdict(&classes, false, &target.host, addr), err)?;
+        return Err(fail_line(&target.host, addr));
     }
     let mesh: Vec<IpAddr> = addrs
         .iter()
@@ -505,7 +506,34 @@ fn check_one(
         }
     }
     let addr = shown.unwrap_or(addrs[0]);
-    apply(verdict(&classes, reachable, &target.host, addr), err)
+    apply(verdict(&classes, reachable, &target.host, addr), err)?;
+    Ok(pin_for(target, &addrs))
+}
+
+/// Addresses the guard checked and approved for one host.
+///
+/// The HTTP client pins this host to `addrs` and does not resolve it again.
+/// `host` is empty for an address literal: the URL already names the address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPin {
+    pub host: String,
+    pub addrs: Vec<SocketAddr>,
+}
+
+fn pin_for(target: &Target, addrs: &[IpAddr]) -> HostPin {
+    let host = if target.literal.is_some() {
+        String::new()
+    } else {
+        target.host.clone()
+    };
+    HostPin {
+        host,
+        addrs: addrs
+            .iter()
+            .copied()
+            .map(|ip| SocketAddr::new(ip, target.port))
+            .collect(),
+    }
 }
 
 /// Resolve each URL's host, classify every address, and apply [`verdict`].
@@ -517,20 +545,24 @@ fn check_one(
 /// first mesh address that accepts a connection
 /// is enough; if none do, the check fails. Hard-private addresses are not
 /// probed.
+///
+/// On success, returns the checked addresses for each name so the HTTP
+/// client can pin that host and skip a second lookup.
 pub fn run(
     urls: &[&str],
     resolver: &dyn Resolver,
     connector: &dyn Connector,
     err: &mut dyn Write,
-) -> Result<(), String> {
+) -> Result<Vec<HostPin>, String> {
     let mut seen = Vec::new();
+    let mut pins = Vec::new();
     for raw in urls {
         let target = parse_target(raw)?;
         if seen.iter().any(|key| key == &target.host_key) {
             continue;
         }
         seen.push(target.host_key.clone());
-        check_one(&target, resolver, connector, err)?;
+        pins.push(check_one(&target, resolver, connector, err)?);
     }
-    Ok(())
+    Ok(pins)
 }

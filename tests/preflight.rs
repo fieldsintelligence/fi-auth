@@ -1,7 +1,6 @@
 //! Address class, the pure verdict, and the one preflight function.
 //!
 //! Fakes only: no DNS and no TCP in these tests. Synthetic addresses.
-#![cfg(unix)]
 mod common;
 
 use fi_auth::callback::Limits;
@@ -368,7 +367,7 @@ fn drive(url: &str, addrs: &[&str], up: &[&str]) -> Outcome {
         calls: Mutex::new(Vec::new()),
     };
     let mut err = Vec::new();
-    let result = run(&[url], &resolver, &connector, &mut err);
+    let result = run(&[url], &resolver, &connector, &mut err).map(|_| ());
     let connects = connector.calls.lock().unwrap().clone();
     let looked_up = resolver.calls.lock().unwrap().clone();
     Outcome {
@@ -593,7 +592,7 @@ fn mesh_probe_uses_the_url_port_and_stops_at_the_first_success() {
         calls: Mutex::new(Vec::new()),
     };
     let mut err = Vec::new();
-    let result = run(&[url], &resolver, &connector, &mut err);
+    let result = run(&[url], &resolver, &connector, &mut err).map(|_| ());
     assert_eq!(result, Ok(()));
     let stderr = String::from_utf8(err).unwrap();
     assert_eq!(stderr, format!("{}\n", warn_line(HOST, "100.64.0.2")));
@@ -626,7 +625,7 @@ fn resolver_failure_fails_before_any_connect() {
         calls: Mutex::new(Vec::new()),
     };
     let mut err = Vec::new();
-    let result = run(&[URL], &Down, &connector, &mut err);
+    let result = run(&[URL], &Down, &connector, &mut err).map(|_| ());
     assert_eq!(
         result,
         Err(format!(
@@ -762,7 +761,7 @@ fn login_preflights_a_different_token_host_after_discovery() {
     });
     let issuer = format!("{}/application/o/fields/", server.base);
     let resolver = HostResolver {
-        loopback_as: ip("209.97.151.153"),
+        loopback_as: ip(common::FAKE_IP_DNS),
         calls: Mutex::new(Vec::new()),
     };
     let connector = FakeConnector {
@@ -810,9 +809,9 @@ fn login_preflights_a_different_token_host_after_discovery() {
     server.join();
 }
 
-/// Loopback literals (the mock IdP) are reported as the public test address.
+/// Loopback literals (the mock IdP) are reported as the fake-IP DNS address.
 /// Every other host is parsed as an address when it is one, otherwise the
-/// public test address. This is the lib-test double, not a second rule.
+/// fake-IP DNS address. This is the lib-test double, not a second rule.
 struct HostResolver {
     loopback_as: IpAddr,
     calls: Mutex<Vec<String>>,
@@ -874,7 +873,7 @@ fn run_url(url: &str, up: &[&str]) -> Outcome {
         calls: Mutex::new(Vec::new()),
     };
     let mut err = Vec::new();
-    let result = run(&[url], &resolver, &connector, &mut err);
+    let result = run(&[url], &resolver, &connector, &mut err).map(|_| ());
     let connects = connector.calls.lock().unwrap().clone();
     let looked_up = resolver.calls.lock().unwrap().clone();
     Outcome {

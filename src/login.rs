@@ -138,12 +138,19 @@ pub fn run_login_with(
     fresh: bool,
 ) -> Result<LoginOutcome, String> {
     // Issuer, cache path, then the store probe, before discovery or the browser.
-    preflight::run(&[&config.issuer], resolver, connector, diag)?;
+    let mut pins = preflight::run(&[&config.issuer], resolver, connector, diag)?;
     cache::check_cache_path(cache_path)?;
     let can_store = store.can_persist_refresh();
-    let client = oidc::http_client()?;
+    let client = oidc::http_client_pinned(&pins)?;
     let endpoints = oidc::fetch_discovery(&client, &config.issuer)?;
-    preflight_discovered(&config.issuer, &endpoints, resolver, connector, diag)?;
+    pins.extend(preflight_discovered(
+        &config.issuer,
+        &endpoints,
+        resolver,
+        connector,
+        diag,
+    )?);
+    let client = oidc::http_client_pinned(&pins)?;
 
     let issuer: url::Url = config
         .issuer
@@ -426,7 +433,7 @@ fn preflight_discovered(
     resolver: &dyn Resolver,
     connector: &dyn Connector,
     diag: &mut dyn std::io::Write,
-) -> Result<(), String> {
+) -> Result<Vec<preflight::HostPin>, String> {
     let issuer_host = preflight::host_key(issuer)?;
     let mut extra: Vec<(String, String)> = Vec::new();
     for raw in [
@@ -439,7 +446,7 @@ fn preflight_discovered(
         }
     }
     if extra.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let refs: Vec<&str> = extra.iter().map(|(_, raw)| raw.as_str()).collect();
     preflight::run(&refs, resolver, connector, diag)

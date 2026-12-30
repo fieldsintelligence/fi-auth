@@ -11,6 +11,46 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+/// Fake-IP DNS address the guard treats as public. Tests bind mocks here
+/// so a pinned HTTP client can reach them without leaving the machine.
+pub const FAKE_IP_DNS: &str = "198.18.128.7";
+
+/// Bind the fake-IP DNS address, or panic with the setup the tests need.
+pub fn ensure_fake_ip_dns() {
+    let addr = SocketAddr::new(FAKE_IP_DNS.parse().unwrap(), 0);
+    TcpListener::bind(addr).unwrap_or_else(|e| {
+        panic!("cannot bind {FAKE_IP_DNS}: {e}; assign that fake-IP DNS address on loopback")
+    });
+}
+
+fn bind_fake_ip(port: u16) -> TcpListener {
+    ensure_fake_ip_dns();
+    let addr = SocketAddr::new(FAKE_IP_DNS.parse().unwrap(), port);
+    TcpListener::bind(addr).unwrap_or_else(|e| panic!("failed to bind {addr}: {e}"))
+}
+
+fn set_nonblocking(listener: &TcpListener) {
+    listener
+        .set_nonblocking(true)
+        .unwrap_or_else(|e| panic!("mock listen failed: {e}"));
+}
+
+fn accept_ready(listeners: &[&TcpListener]) -> Option<TcpStream> {
+    for listener in listeners {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream
+                    .set_nonblocking(false)
+                    .unwrap_or_else(|e| panic!("mock stream failed: {e}"));
+                return Some(stream);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => {}
+        }
+    }
+    None
+}
+
 /// Binds port 0 on the first address `localhost` resolves to.
 pub fn bind_first_localhost() -> TcpListener {
     let first = ("localhost", 0u16)
@@ -67,6 +107,9 @@ impl MockServer {
         let addr = listener.local_addr().unwrap_or_else(|e| {
             panic!("mock has no local address after binding the first localhost address: {e}")
         });
+        let fake = bind_fake_ip(addr.port());
+        set_nonblocking(&listener);
+        set_nonblocking(&fake);
         // A name, so preflight asks the injected resolver. An address in the
         // URL is classified directly and would reject this loopback socket.
         let base = format!("http://localhost:{}", addr.port());
@@ -74,14 +117,17 @@ impl MockServer {
         let recorded = requests.clone();
         let base_for_thread = base.clone();
         let handle = std::thread::spawn(move || {
-            for _ in 0..count {
-                let Ok((stream, _)) = listener.accept() else {
-                    return;
+            let mut served = 0usize;
+            while served < count {
+                let Some(stream) = accept_ready(&[&listener, &fake]) else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
                 };
                 let req = read_request(&stream);
                 let (status, ctype, body) = route(&req.method, &req.target, &base_for_thread);
                 recorded.lock().unwrap().push(req);
                 write_response(stream, status, ctype, &body);
+                served += 1;
             }
         });
         MockServer {
@@ -101,12 +147,12 @@ impl MockServer {
         F: Fn(&str, &str, &str) -> (u16, &'static str, String) + Send + 'static,
     {
         let listener = bind_first_localhost();
-        listener
-            .set_nonblocking(true)
-            .unwrap_or_else(|e| panic!("mock listen failed: {e}"));
         let addr = listener.local_addr().unwrap_or_else(|e| {
             panic!("mock has no local address after binding the first localhost address: {e}")
         });
+        let fake = bind_fake_ip(addr.port());
+        set_nonblocking(&listener);
+        set_nonblocking(&fake);
         let base = format!("http://localhost:{}", addr.port());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
@@ -117,17 +163,13 @@ impl MockServer {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    let req = read_request(&stream);
-                    let (status, ctype, body) = route(&req.method, &req.target, &base_for_thread);
-                    recorded.lock().unwrap().push(req);
-                    write_response(stream, status, ctype, &body);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(_) => break,
+            if let Some(stream) = accept_ready(&[&listener, &fake]) {
+                let req = read_request(&stream);
+                let (status, ctype, body) = route(&req.method, &req.target, &base_for_thread);
+                recorded.lock().unwrap().push(req);
+                write_response(stream, status, ctype, &body);
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
             }
         });
         MockServer {
@@ -525,8 +567,9 @@ where
 
 /// Resolver double for login tests whose IdP is a loopback mock.
 ///
-/// A loopback host is reported as a public address so the real classifier
-/// does not reject the mock. Any other literal is returned as itself, so a
+/// A loopback host is reported as the fake-IP DNS address so the real
+/// classifier does not reject the mock, and a pinned client can still reach
+/// the local listener. Any other literal is returned as itself, so a
 /// discovered private host still fails. Not used by the binary.
 pub struct PublicResolver;
 
@@ -537,7 +580,7 @@ impl Resolver for PublicResolver {
                 return Ok(vec![addr]);
             }
         }
-        Ok(vec!["209.97.151.153".parse().unwrap()])
+        Ok(vec![FAKE_IP_DNS.parse().unwrap()])
     }
 }
 
