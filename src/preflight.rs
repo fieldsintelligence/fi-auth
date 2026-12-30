@@ -401,9 +401,7 @@ struct Target {
 /// Lowercase a DNS name and strip one trailing dot so `host.` and `host`
 /// pin and compare as the same host.
 pub fn normalize_host(name: &str) -> String {
-    name.strip_suffix('.')
-        .unwrap_or(name)
-        .to_ascii_lowercase()
+    name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
 }
 
 /// Host used to decide whether two URLs are the same place, lowercase and
