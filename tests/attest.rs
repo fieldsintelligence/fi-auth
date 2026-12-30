@@ -112,13 +112,30 @@ fn attestation_with_the_wrong_subject_digest_is_rejected() {
 fn attestation_api_error_asks_to_rerun_the_pinned_installer() {
     let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("api-error.json"), "v0.5.1")
         .unwrap_err();
-    if cfg!(windows) {
-        assert!(err.contains("$env:FI_AUTH_VERSION = \"v0.5.1\""), "{err}");
-        assert!(err.contains("fi-auth.ps1"), "{err}");
+    assert_tag_pinned_installer_hint(&err, "v0.5.1");
+}
+
+#[test]
+fn attestation_mismatch_asks_to_rerun_the_tag_pinned_installer() {
+    let err = fi_auth::attest::verify_sums_attestation(&sums(), &api("missing.json"), "v0.5.1")
+        .unwrap_err();
+    assert_tag_pinned_installer_hint(&err, "v0.5.1");
+}
+
+fn assert_tag_pinned_installer_hint(err: &str, tag: &str) {
+    let script = if cfg!(windows) {
+        "install.ps1"
     } else {
-        assert!(err.contains("FI_AUTH_VERSION=v0.5.1"), "{err}");
-        assert!(err.contains("fi-auth.sh"), "{err}");
-    }
+        "install.sh"
+    };
+    let pinned =
+        format!("https://raw.githubusercontent.com/fieldsintelligence/fi-auth/{tag}/{script}");
+    assert!(err.contains(&pinned), "{err}");
+    assert!(
+        !err.contains("fieldsintelligence.com/install"),
+        "attestation failure must not point at the tools-page installer: {err}"
+    );
+    assert!(!err.contains("/main/"), "{err}");
 }
 
 #[test]
