@@ -2,12 +2,12 @@
 //!
 //! `--upgrade` resolves the latest GitHub Release tag, skips the reinstall
 //! when this binary is already that version, refuses a downgrade unless
-//! `--allow-downgrade` is set, refuses cargo installs, and otherwise
-//! downloads the platform installer over HTTPS to a temp file and runs it
-//! with `FI_AUTH_INSTALL_DIR` set to this executable's directory.
-//! `--force` reinstalls when the latest release is the same version or newer.
-//! Checksums stay the installer's job. Provider files and tokens are not
-//! touched. The address guard does not apply: this command sends no tokens.
+//! `--allow-downgrade` is set, refuses cargo installs, verifies the release
+//! attestation, and otherwise downloads the tag-pinned installer over HTTPS
+//! to a temp file and runs it with `FI_AUTH_INSTALL_DIR` set to this
+//! executable's directory. `--force` reinstalls when the latest release is
+//! the same version or newer. Provider files and tokens are not touched.
+//! The address guard does not apply: this command sends no tokens.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,10 +17,12 @@ use url::Url;
 /// GitHub Releases latest URL. The installer follows the same redirect.
 pub const LATEST_RELEASE_URL: &str =
     "https://github.com/fieldsintelligence/fi-auth/releases/latest";
-/// Official macOS/Linux installer documented in the README.
-pub const INSTALL_SH_URL: &str = "https://fieldsintelligence.com/install/fi-auth.sh";
-/// Official Windows installer documented in the README.
-pub const INSTALL_PS1_URL: &str = "https://fieldsintelligence.com/install/fi-auth.ps1";
+/// Connect timeout for upgrade downloads.
+pub const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 10;
+/// Total timeout for one upgrade download hop.
+pub const DOWNLOAD_TOTAL_TIMEOUT_SECS: u64 = 120;
+/// Size cap for the installer script.
+pub const MAX_INSTALLER_BYTES: u64 = 1024 * 1024;
 
 const CARGO_REFUSAL: &str = "installed by cargo; run: cargo install fi-auth --force";
 const MAX_REDIRECTS: usize = 8;
@@ -32,6 +34,7 @@ pub trait UpgradeHost {
     fn cargo_home(&self) -> Option<PathBuf>;
     fn home_dir(&self) -> Option<PathBuf>;
     fn latest_release_tag(&self) -> Result<String, String>;
+    fn verify_release(&self, tag: &str) -> Result<(), String>;
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String>;
     fn run_installer(
         &self,
@@ -68,6 +71,11 @@ impl UpgradeHost for SystemHost {
         resolve_latest_tag(LATEST_RELEASE_URL)
     }
 
+    fn verify_release(&self, tag: &str) -> Result<(), String> {
+        let archive = crate::attest::platform_archive_name(tag)?;
+        crate::attest::verify_release_downloads(tag, &archive)
+    }
+
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String> {
         fetch_installer(url, dest)
     }
@@ -95,12 +103,37 @@ impl UpgradeHost for SystemHost {
     }
 }
 
-/// Platform installer URL. Always https.
-pub fn installer_url() -> &'static str {
-    if cfg!(windows) {
-        INSTALL_PS1_URL
+/// Tag-pinned installer URL. Always https, and never a moving branch or site redirect.
+pub fn installer_url(tag: &str) -> Result<String, String> {
+    if !valid_release_tag(tag) {
+        return Err(format!("latest release tag is invalid: {tag}"));
+    }
+    let script = if cfg!(windows) {
+        "install.ps1"
     } else {
-        INSTALL_SH_URL
+        "install.sh"
+    };
+    Ok(format!(
+        "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/{tag}/{script}"
+    ))
+}
+
+/// True when `raw` is an https URL on the upgrade download allow-list.
+pub fn allowed_upgrade_url(raw: &str) -> Result<(), String> {
+    let url = require_https_url(raw)?;
+    let host = url.host_str().unwrap_or("");
+    let path = url.path();
+    let repo_path =
+        path == "/fieldsintelligence/fi-auth" || path.starts_with("/fieldsintelligence/fi-auth/");
+    let allowed = match host {
+        "github.com" | "raw.githubusercontent.com" => repo_path,
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
+        _ => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(format!("refusing download URL {url}"))
     }
 }
 
@@ -165,14 +198,42 @@ pub fn require_https_url(raw: &str) -> Result<Url, String> {
 
 /// Best-effort delete of `fi-auth.exe.old` left by a Windows in-place upgrade.
 pub fn cleanup_windows_old_exe() {
+    if let Ok(exe) = std::env::current_exe() {
+        cleanup_old_windows_binary(&exe);
+    }
+}
+
+/// Delete `fi-auth.exe.old` beside `exe` only when `exe` is named `fi-auth.exe`
+/// and the old path is a regular file, not a reparse point.
+pub fn cleanup_old_windows_binary(exe: &Path) {
     #[cfg(windows)]
     {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let _ = std::fs::remove_file(dir.join("fi-auth.exe.old"));
-            }
+        if exe.file_name().and_then(|name| name.to_str()) != Some("fi-auth.exe") {
+            return;
         }
+        let Some(dir) = exe.parent() else {
+            return;
+        };
+        let old = dir.join("fi-auth.exe.old");
+        let Ok(meta) = std::fs::symlink_metadata(&old) else {
+            return;
+        };
+        if !meta.file_type().is_file() || is_reparse_point(&meta) {
+            return;
+        }
+        let _ = std::fs::remove_file(&old);
     }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+    }
+}
+
+#[cfg(windows)]
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 /// Run `--upgrade`. `force` reinstalls when the latest release is the same
@@ -234,23 +295,25 @@ fn run_inner(
         std::cmp::Ordering::Less | std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
     }
 
+    host.verify_release(&latest_tag)?;
+
     let install_dir = exe
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .ok_or_else(|| "this executable has no parent directory".to_string())?
         .to_path_buf();
 
-    let url = installer_url();
-    require_https_url(url)?;
+    let url = installer_url(&latest_tag)?;
+    allowed_upgrade_url(&url)?;
 
-    let tmp = tempfile::tempdir().map_err(|e| format!("cannot create temp dir: {e}"))?;
+    let tmp = private_tempdir()?;
     let script_name = if cfg!(windows) {
         "fi-auth-install.ps1"
     } else {
         "fi-auth-install.sh"
     };
     let script = tmp.path().join(script_name);
-    host.fetch_installer(url, &script)?;
+    host.fetch_installer(&url, &script)?;
     if !script.is_file() {
         return Err("installer download did not produce a file".into());
     }
@@ -263,6 +326,11 @@ fn run_inner(
 
     let new_bin = install_dir.join(binary_name());
     let new_version = host.installed_binary_version(&new_bin)?;
+    if !installed_version_matches_tag(&new_version, &latest_tag) {
+        return Err(format!(
+            "installed version {new_version} does not match release {latest_tag}"
+        ));
+    }
     let old_line = format!("fi-auth {current}");
     let new_line = if new_version.starts_with("fi-auth ") {
         new_version
@@ -339,15 +407,17 @@ fn resolve_latest_tag(latest_url: &str) -> Result<String, String> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(std::time::Duration::from_secs(
+            DOWNLOAD_CONNECT_TIMEOUT_SECS,
+        ))
+        .timeout(std::time::Duration::from_secs(DOWNLOAD_TOTAL_TIMEOUT_SECS))
         .user_agent(concat!("fi-auth/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("cannot build HTTP client: {e}"))?;
 
     let mut current = latest_url.to_string();
     for _ in 0..MAX_REDIRECTS {
-        require_https_url(&current)?;
+        allowed_upgrade_url(&current)?;
         let response = client
             .get(&current)
             .send()
@@ -363,6 +433,7 @@ fn resolve_latest_tag(latest_url: &str) -> Result<String, String> {
                 .and_then(|base| base.join(location))
                 .map_err(|_| format!("could not resolve the latest release from {latest_url}"))?
                 .to_string();
+            allowed_upgrade_url(&current)?;
             continue;
         }
         if !status.is_success() {
@@ -378,73 +449,8 @@ fn resolve_latest_tag(latest_url: &str) -> Result<String, String> {
 }
 
 fn fetch_installer(url: &str, dest: &Path) -> Result<(), String> {
-    require_https_url(url)?;
-    #[cfg(unix)]
-    {
-        fetch_installer_unix(url, dest)
-    }
-    #[cfg(windows)]
-    {
-        fetch_installer_windows(url, dest)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (url, dest);
-        Err("fi-auth --upgrade supports Linux, macOS, and Windows only".into())
-    }
-}
-
-#[cfg(unix)]
-fn fetch_installer_unix(url: &str, dest: &Path) -> Result<(), String> {
-    let status = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "-o",
-        ])
-        .arg(dest)
-        .arg(url)
-        .status();
-    match status {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err("curl is required for --upgrade".into())
-        }
-        Err(err) => Err(format!("cannot run curl: {err}")),
-        Ok(status) if status.success() => {
-            if dest.is_file() {
-                Ok(())
-            } else {
-                Err(format!("download did not produce a file: {url}"))
-            }
-        }
-        Ok(_) => Err(format!("download failed: {url}")),
-    }
-}
-
-#[cfg(windows)]
-fn fetch_installer_windows(url: &str, dest: &Path) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .https_only(true)
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(120))
-        .user_agent(concat!("fi-auth/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("cannot build HTTP client: {e}"))?;
-    let response = client
-        .get(url)
-        .send()
-        .map_err(|_| format!("download failed: {url}"))?;
-    if !response.status().is_success() {
-        return Err(format!("download failed: {url}"));
-    }
-    require_https_url(response.url().as_str())?;
-    let bytes = response
-        .bytes()
-        .map_err(|_| format!("download failed: {url}"))?;
-    std::fs::write(dest, &bytes).map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
+    let bytes = download_allowed(url, MAX_INSTALLER_BYTES)?;
+    std::fs::write(dest, bytes).map_err(|e| format!("cannot write {}: {e}", dest.display()))?;
     if dest.is_file() {
         Ok(())
     } else {
@@ -452,10 +458,209 @@ fn fetch_installer_windows(url: &str, dest: &Path) -> Result<(), String> {
     }
 }
 
+/// Download an allow-listed upgrade URL, following redirects only onto the allow-list.
+pub(crate) fn download_allowed(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    download_https(url, max_bytes, true)
+}
+
+/// Download an https URL. When `allow_list` is true, every hop must pass [`allowed_upgrade_url`].
+pub(crate) fn download_https(
+    url: &str,
+    max_bytes: u64,
+    allow_list: bool,
+) -> Result<Vec<u8>, String> {
+    if allow_list {
+        download_checked(url, max_bytes, allowed_upgrade_url)
+    } else {
+        download_checked(url, max_bytes, |hop| {
+            require_https_url(hop)?;
+            Ok(())
+        })
+    }
+}
+
+/// Download `url`, checking every hop including redirects with `check`.
+pub(crate) fn download_checked(
+    url: &str,
+    max_bytes: u64,
+    check: impl Fn(&str) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
+    let mut current = url.to_string();
+    for _ in 0..MAX_REDIRECTS {
+        check(&current)?;
+        let hop = download_one_hop(&current, max_bytes)?;
+        if let Some(next) = hop.redirect {
+            current = next;
+            continue;
+        }
+        return Ok(hop.body);
+    }
+    Err(format!("download failed: {url}"))
+}
+
+struct DownloadHop {
+    body: Vec<u8>,
+    redirect: Option<String>,
+}
+
+fn download_one_hop(url: &str, max_bytes: u64) -> Result<DownloadHop, String> {
+    #[cfg(unix)]
+    {
+        download_one_hop_curl(url, max_bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        download_one_hop_reqwest(url, max_bytes)
+    }
+}
+
+#[cfg(unix)]
+fn download_one_hop_curl(url: &str, max_bytes: u64) -> Result<DownloadHop, String> {
+    let tmp = private_tempdir()?;
+    let body_path = tmp.path().join("body");
+    let header_path = tmp.path().join("headers");
+    let status = Command::new("curl")
+        .args([
+            "-sS",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            &DOWNLOAD_CONNECT_TIMEOUT_SECS.to_string(),
+            "--max-time",
+            &DOWNLOAD_TOTAL_TIMEOUT_SECS.to_string(),
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "--max-redirs",
+            "0",
+            "-D",
+        ])
+        .arg(&header_path)
+        .arg("-o")
+        .arg(&body_path)
+        .arg(url)
+        .status();
+    match status {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err("curl is required for --upgrade".into());
+        }
+        Err(err) => return Err(format!("cannot run curl: {err}")),
+        Ok(status) if !status.success() => return Err(format!("download failed: {url}")),
+        Ok(_) => {}
+    }
+    let headers = std::fs::read_to_string(&header_path)
+        .map_err(|e| format!("cannot read download headers: {e}"))?;
+    let code = headers
+        .lines()
+        .find(|line| line.starts_with("HTTP/"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| format!("download failed: {url}"))?;
+    if (300..400).contains(&code) {
+        let location = headers.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("location")
+                .then(|| value.trim().to_string())
+        });
+        let location = location.ok_or_else(|| format!("download failed: {url}"))?;
+        let next = Url::parse(url)
+            .and_then(|base| base.join(&location))
+            .map_err(|_| format!("download failed: {url}"))?
+            .to_string();
+        return Ok(DownloadHop {
+            body: Vec::new(),
+            redirect: Some(next),
+        });
+    }
+    if !(200..300).contains(&code) {
+        return Err(format!("download failed: {url}"));
+    }
+    let body = std::fs::read(&body_path).map_err(|e| format!("cannot read download: {e}"))?;
+    if body.len() as u64 > max_bytes {
+        return Err(format!("download exceeded size cap: {url}"));
+    }
+    Ok(DownloadHop {
+        body,
+        redirect: None,
+    })
+}
+
+#[cfg(not(unix))]
+fn download_one_hop_reqwest(url: &str, max_bytes: u64) -> Result<DownloadHop, String> {
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .connect_timeout(std::time::Duration::from_secs(
+            DOWNLOAD_CONNECT_TIMEOUT_SECS,
+        ))
+        .timeout(std::time::Duration::from_secs(DOWNLOAD_TOTAL_TIMEOUT_SECS))
+        .user_agent(concat!("fi-auth/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("cannot build HTTP client: {e}"))?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|_| format!("download failed: {url}"))?;
+    let status = response.status();
+    if status.is_redirection() {
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("download failed: {url}"))?;
+        let next = Url::parse(url)
+            .and_then(|base| base.join(location))
+            .map_err(|_| format!("download failed: {url}"))?
+            .to_string();
+        return Ok(DownloadHop {
+            body: Vec::new(),
+            redirect: Some(next),
+        });
+    }
+    if !status.is_success() {
+        return Err(format!("download failed: {url}"));
+    }
+    let mut body = Vec::new();
+    let mut limited = std::io::Read::take(response, max_bytes.saturating_add(1));
+    std::io::Read::read_to_end(&mut limited, &mut body)
+        .map_err(|_| format!("download failed: {url}"))?;
+    if body.len() as u64 > max_bytes {
+        return Err(format!("download exceeded size cap: {url}"));
+    }
+    Ok(DownloadHop {
+        body,
+        redirect: None,
+    })
+}
+
+fn private_tempdir() -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir()
+        .map_err(|e| format!("cannot create temp dir: {e}"))
+}
+
+fn installed_version_matches_tag(version_line: &str, tag: &str) -> bool {
+    let version = version_line
+        .strip_prefix("fi-auth ")
+        .unwrap_or(version_line)
+        .trim();
+    strip_v(version) == strip_v(tag)
+}
+
 fn run_installer(script: &Path, install_dir: &Path, version_tag: &str) -> Result<i32, String> {
     let mut cmd = installer_command(script)?;
     cmd.env("FI_AUTH_INSTALL_DIR", install_dir);
     cmd.env("FI_AUTH_VERSION", version_tag);
+    cmd.env_remove("FI_AUTH_DOWNLOAD_BASE");
+    cmd.env_remove("FI_AUTH_LATEST_URL");
+    cmd.env_remove("FI_AUTH_INSTALL_LIB");
     let status = cmd
         .status()
         .map_err(|e| format!("cannot run the installer: {e}"))?;

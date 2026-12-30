@@ -123,3 +123,48 @@ fn windows_default_paths_use_appdata_localappdata_and_userprofile() {
         PathBuf::from(profile).join(".grok").join("config.toml")
     );
 }
+
+#[test]
+fn old_exe_cleanup_deletes_a_regular_file_only_beside_fi_auth_exe() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("fi-auth.exe");
+    let old = dir.path().join("fi-auth.exe.old");
+    std::fs::write(&exe, b"exe").unwrap();
+    std::fs::write(&old, b"old").unwrap();
+    fi_auth::upgrade::cleanup_old_windows_binary(&exe);
+    assert!(!old.exists(), "regular fi-auth.exe.old should be removed");
+
+    let other = dir.path().join("other.exe");
+    let other_old = dir.path().join("fi-auth.exe.old");
+    std::fs::write(&other, b"exe").unwrap();
+    std::fs::write(&other_old, b"old").unwrap();
+    fi_auth::upgrade::cleanup_old_windows_binary(&other);
+    assert!(
+        other_old.exists(),
+        "cleanup must not run unless the running file is fi-auth.exe"
+    );
+}
+
+#[test]
+fn old_exe_cleanup_leaves_a_reparse_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("fi-auth.exe");
+    let target = dir.path().join("target-dir");
+    let old = dir.path().join("fi-auth.exe.old");
+    std::fs::write(&exe, b"exe").unwrap();
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("kept.txt"), b"keep").unwrap();
+    let status = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(&old)
+        .arg(&target)
+        .status()
+        .expect("run mklink /J");
+    assert!(status.success(), "mklink /J failed");
+    fi_auth::upgrade::cleanup_old_windows_binary(&exe);
+    assert!(
+        old.exists(),
+        "reparse point fi-auth.exe.old must be left alone"
+    );
+    assert!(target.join("kept.txt").exists());
+}

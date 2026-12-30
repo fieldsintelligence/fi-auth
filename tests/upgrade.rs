@@ -4,8 +4,8 @@
 //! and runner are fakes. Production URLs stay https-only.
 
 use fi_auth::upgrade::{
-    self, cargo_bin_dir, installer_url, is_cargo_install, parse_release_tag, require_https_url,
-    versions_match, UpgradeHost, INSTALL_PS1_URL, INSTALL_SH_URL, LATEST_RELEASE_URL,
+    self, allowed_upgrade_url, cargo_bin_dir, installer_url, is_cargo_install, parse_release_tag,
+    require_https_url, versions_match, UpgradeHost, LATEST_RELEASE_URL,
 };
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -27,6 +27,9 @@ struct FakeHost {
     ran_tag: RefCell<Option<String>>,
     wrote_new_binary: Cell<bool>,
     old_binary_bytes: Vec<u8>,
+    attest_error: Option<String>,
+    verified_tag: RefCell<Option<String>>,
+    fetch_dir_mode: Cell<Option<u32>>,
 }
 
 impl FakeHost {
@@ -50,6 +53,9 @@ impl FakeHost {
             ran_tag: RefCell::new(None),
             wrote_new_binary: Cell::new(false),
             old_binary_bytes: b"old-binary".to_vec(),
+            attest_error: None,
+            verified_tag: RefCell::new(None),
+            fetch_dir_mode: Cell::new(None),
         }
     }
 
@@ -91,8 +97,24 @@ impl UpgradeHost for FakeHost {
         self.latest.clone()
     }
 
+    fn verify_release(&self, tag: &str) -> Result<(), String> {
+        *self.verified_tag.borrow_mut() = Some(tag.to_string());
+        if let Some(err) = &self.attest_error {
+            return Err(err.clone());
+        }
+        Ok(())
+    }
+
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String> {
         *self.fetched_url.borrow_mut() = Some(url.to_string());
+        #[cfg(unix)]
+        if let Some(dir) = dest.parent() {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(dir) {
+                self.fetch_dir_mode
+                    .set(Some(meta.permissions().mode() & 0o777));
+            }
+        }
         if let Some(err) = &self.fetch_error {
             return Err(err.clone());
         }
@@ -149,29 +171,54 @@ fn production_urls_are_https() {
         LATEST_RELEASE_URL,
         "https://github.com/fieldsintelligence/fi-auth/releases/latest"
     );
-    assert_eq!(
-        INSTALL_SH_URL,
-        "https://fieldsintelligence.com/install/fi-auth.sh"
-    );
-    assert_eq!(
-        INSTALL_PS1_URL,
-        "https://fieldsintelligence.com/install/fi-auth.ps1"
-    );
+    let url = installer_url("v0.5.0").unwrap();
+    assert!(url.starts_with("https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.0/"));
     assert!(require_https_url(LATEST_RELEASE_URL).is_ok());
-    assert!(require_https_url(INSTALL_SH_URL).is_ok());
-    assert!(require_https_url(INSTALL_PS1_URL).is_ok());
+    assert!(require_https_url(&url).is_ok());
     assert!(require_https_url("http://fieldsintelligence.com/install/fi-auth.sh").is_err());
     assert!(require_https_url("http://127.0.0.1/install/fi-auth.sh").is_err());
     assert!(require_https_url("file:///tmp/install.sh").is_err());
+    assert!(installer_url("main").is_err());
+    assert!(!url.contains("fieldsintelligence.com"));
+    assert!(!url.contains("/main/"));
 }
 
 #[test]
-fn installer_url_matches_the_platform() {
-    let url = installer_url();
+fn installer_url_matches_the_platform_and_resolved_tag() {
+    let url = installer_url("v0.5.1").unwrap();
     if cfg!(windows) {
-        assert_eq!(url, INSTALL_PS1_URL);
+        assert_eq!(
+            url,
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.1/install.ps1"
+        );
     } else {
-        assert_eq!(url, INSTALL_SH_URL);
+        assert_eq!(
+            url,
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.1/install.sh"
+        );
+    }
+}
+
+#[test]
+fn upgrade_download_hosts_are_allow_listed() {
+    for url in [
+        "https://github.com/fieldsintelligence/fi-auth/releases/latest",
+        "https://github.com/fieldsintelligence/fi-auth/releases/download/v0.5.0/SHA256SUMS.txt",
+        "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.0/install.sh",
+        "https://objects.githubusercontent.com/github-production-release-asset/1/2",
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1/2",
+    ] {
+        assert!(allowed_upgrade_url(url).is_ok(), "{url}");
+    }
+    for url in [
+        "https://github.com/other/fi-auth/releases/latest",
+        "https://raw.githubusercontent.com/other/fi-auth/v0.5.0/install.sh",
+        "https://fieldsintelligence.com/install/fi-auth.sh",
+        "https://example.com/install.sh",
+        "http://github.com/fieldsintelligence/fi-auth/releases/latest",
+        "https://api.github.com/repos/fieldsintelligence/fi-auth/attestations/sha256:00",
+    ] {
+        assert!(allowed_upgrade_url(url).is_err(), "{url}");
     }
 }
 
@@ -219,7 +266,13 @@ fn force_reinstalls_when_already_up_to_date() {
     let (code, stdout, stderr) = run_upgrade(&host, true);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(host.ran_installer.get());
-    assert_eq!(host.fetched_url.borrow().as_deref(), Some(installer_url()));
+    assert_eq!(
+        host.fetched_url.borrow().as_deref(),
+        Some(installer_url("v0.4.9").unwrap().as_str())
+    );
+    assert_eq!(host.verified_tag.borrow().as_deref(), Some("v0.4.9"));
+    #[cfg(unix)]
+    assert_eq!(host.fetch_dir_mode.get(), Some(0o700));
     assert!(
         stdout.contains("fi-auth 0.4.9 -> fi-auth 0.4.9"),
         "{stdout}"
@@ -477,6 +530,39 @@ fn unparseable_latest_tag_errors_and_leaves_the_binary() {
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
     assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn missing_or_mismatched_attestation_does_not_fetch_the_installer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::outdated(dir.path());
+    host.attest_error = Some("release attestation is missing or mismatched".into());
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.contains("release attestation is missing or mismatched"),
+        "{stderr}"
+    );
+    assert_eq!(host.verified_tag.borrow().as_deref(), Some("v0.4.9"));
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), b"old-binary");
+}
+
+#[test]
+fn installed_version_must_equal_the_resolved_tag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::outdated(dir.path());
+    host.new_version_line = "fi-auth 0.4.8".into();
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(host.ran_installer.get());
+    assert!(
+        stderr.contains("0.4.9") || stderr.contains("version"),
+        "{stderr}"
+    );
+    let _ = stdout;
 }
 
 #[test]

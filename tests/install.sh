@@ -289,6 +289,27 @@ test_missing_hash_tool() {
 
 # ---------------------------------------------------------------- install
 
+test_existing_install_dir_keeps_its_mode() {
+	setup_release_tree
+	home="$WORKDIR/home-mode"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/prefix-mode/bin"
+	mkdir -p "$install_dir"
+	chmod 0700 "$install_dir"
+	HOME="$home" \
+		PATH="/usr/bin:/bin" \
+		SHELL="/bin/zsh" \
+		FI_AUTH_VERSION="$PIN_TAG" \
+		FI_AUTH_OS=Linux \
+		FI_AUTH_ARCH=x86_64 \
+		FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+		FI_AUTH_INSTALL_DIR="$install_dir" \
+		sh "$INSTALL_SH" >/dev/null
+	dir_mode=$(file_mode "$install_dir")
+	assert_eq "$dir_mode" '700' 'existing install directory keeps its mode'
+	pass 'existing install directory mode is preserved'
+}
+
 test_local_archive_install() {
 	setup_release_tree
 	home="$WORKDIR/home-install"
@@ -868,6 +889,7 @@ test_version_pinning_and_invalid
 test_checksum_pass_and_fail_closed
 test_missing_hash_tool
 test_local_archive_install
+test_existing_install_dir_keeps_its_mode
 test_mapping_selects_archive
 test_install_checksum_mismatch_does_not_install
 test_install_checksum_mismatch_leaves_existing_binary

@@ -249,7 +249,16 @@ function Save-FiAuthDownload {
         }
         $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
         $file = [System.IO.File]::Create($Destination)
-        $stream.CopyTo($file)
+        $buffer = New-Object byte[] 8192
+        $total = [int64]0
+        $limit = [int64]33554432
+        while (($read = $stream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            $total += $read
+            if ($total -gt $limit) {
+                Stop-FiAuthInstall "download exceeded size cap: $Url"
+            }
+            $file.Write($buffer, 0, $read)
+        }
     } catch {
         if ($_.Exception.Message -like 'fi-auth install:*') {
             throw

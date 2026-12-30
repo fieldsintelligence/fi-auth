@@ -240,6 +240,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -269,6 +271,13 @@ jobs:
           fi
           sha256sum fi-auth-"$TAG"-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Attest the archives and SHA256SUMS.txt
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            assets/fi-auth-${{ env.TAG }}-*
+            assets/SHA256SUMS.txt
 
       - name: Attach the archives to the GitHub Release
         run: |

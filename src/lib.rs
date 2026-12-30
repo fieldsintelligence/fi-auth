@@ -45,13 +45,15 @@
 //!   provider into `~/.grok/config.toml` without clobbering the user's
 //!   other grok-build settings.
 //! - `--upgrade` updates this binary in place by running the official
-//!   installer against the directory of the running executable. It skips
-//!   the reinstall when already on the latest release, refuses a downgrade
-//!   unless `--allow-downgrade` is set, refuses cargo installs, and does
-//!   not touch provider files or tokens. `--upgrade --force` reinstalls
-//!   when the latest release is the same version or newer.
+//!   installer from the resolved release tag. It verifies the release
+//!   attestation, skips the reinstall when already on the latest release,
+//!   refuses a downgrade unless `--allow-downgrade` is set, refuses cargo
+//!   installs, and does not touch provider files or tokens.
+//!   `--upgrade --force` reinstalls when the latest release is the same
+//!   version or newer.
 
 pub mod account;
+pub mod attest;
 pub mod cache;
 pub mod callback;
 pub mod config;
