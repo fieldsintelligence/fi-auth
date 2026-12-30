@@ -463,7 +463,7 @@ fn cli_grok_install_flags_are_documented() {
     assert!(usage.contains("--set-default"), "{usage}");
     assert!(
         usage.contains(
-            "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]"
+            "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--upgrade|--install grok|goose]"
         ),
         "{usage}"
     );

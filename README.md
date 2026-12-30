@@ -70,6 +70,14 @@ the archive root. Windows uses the `.zip`
 `fi-auth-<tag>-x86_64-pc-windows-msvc.zip`. Checksums, `cargo binstall`,
 and `cargo install` are under [Reference: Install](#install-1).
 
+To update a copy that the official installer placed, run `fi-auth --upgrade`.
+That command downloads the same installer over HTTPS, checks the latest
+release tag, and reinstalls into the directory of the running binary. If
+this copy is already the latest release, it prints that it is up to date
+and exits 0. `fi-auth --upgrade --force` reinstalls anyway. A binary
+installed with `cargo install` is left alone; update that copy with
+`cargo install fi-auth --force`.
+
 ## How it works
 
 Think of it as a hotel key card.
@@ -317,7 +325,7 @@ This one-liner has not yet been tested end to end against
 ### Commands
 
 ```
-usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]
+usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--upgrade|--install grok|goose]
 ```
 
 Running `fi-auth` with no arguments prints this help and exits 0.
@@ -331,6 +339,8 @@ Running `fi-auth` with no arguments prints this help and exits 0.
 | `fi-auth --logout --local-only` | Delete only the local cache file and the keychain refresh token. Does not call the issuer and does not open a browser. |
 | `fi-auth --password` | Probe the browser session with `prompt=none`, sign in if the browser is logged out, then open the identity provider's self-service password-change page. `fi-auth` never prompts for, reads, or stores the password, and it never exchanges the probe or login code. If the browser cannot be opened, the loopback start URL is printed on stderr. After the change, run `fi-auth --login --fresh` if the provider revoked the current session. |
 | `fi-auth --mfa-register` | Probe the browser session with `prompt=none`, sign in if the browser is logged out, then open the identity provider's WebAuthn enrollment page so a YubiKey can be registered. `fi-auth` never talks to the key. Insert and touch the YubiKey when the browser prompts. If the browser cannot be opened, the loopback start URL is printed on stderr. After enrollment, run `fi-auth --login --fresh` to verify 2FA. |
+| `fi-auth --upgrade` | Update this binary in place by running the official installer against the directory of the running executable. Resolves the latest GitHub Release tag the same way the installer does. If this copy is already that version, prints `fi-auth <ver> is up to date` and exits 0. `--force` reinstalls anyway. Refuses a cargo install (`$CARGO_HOME/bin`, default `~/.cargo/bin`) with `installed by cargo; run: cargo install fi-auth --force`. On Unix, downloads `install.sh` with curl to a temp file and runs it with `sh`. On Windows, downloads `install.ps1` and runs `powershell -NoProfile -ExecutionPolicy Bypass -File`. The installer still verifies `SHA256SUMS.txt`. After success, prints the old and new `--version` lines. Does not touch provider files or tokens. |
+| `fi-auth --upgrade --force` | Reinstall with the official installer even when this copy is already the latest release. |
 | `fi-auth --install goose` | Write the Goose custom provider file for Fields Intelligence. Rewrites `auth.command` to this binary's absolute path and `auth.args` to `--token`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. |
 | `fi-auth --install grok` | Merge the Fields Intelligence models (`fields-core`, `fields-aux`, and `fields-sec`) and auth provider into `~/.grok/config.toml`. Writes the absolute `fi-auth` path into `[auth_provider.fields].command` and `args = ["--token"]`. `--bin PATH` sets that path explicitly; `PATH` must be absolute. `--set-default` sets `[models].default` to `fields-core` even when another default is already configured. |
 | `fi-auth --help` | Print the usage text. `-h` and `--help` do the same. Running `fi-auth` with no arguments does the same. |

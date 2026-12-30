@@ -640,6 +640,94 @@ function Test-InstallChecksumMismatchDoesNotInstall {
     Pass-Test 'install fails closed on checksum mismatch and leaves no binary'
 }
 
+function Test-InstallChecksumMismatchLeavesExistingBinary {
+    Setup-ReleaseTree
+    $installDir = Join-Path $WorkDir 'bad-sum-keep'
+    $r = Invoke-Installer -EnvVars @{
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
+        PATH                   = [System.IO.Path]::GetTempPath()
+    }
+    if ($r.ExitCode -ne 0) {
+        Fail-Test "initial install failed: $($r.Combined)"
+    }
+    $bin = Join-Path $installDir 'fi-auth.exe'
+    $before = [System.IO.File]::ReadAllText($bin)
+    Assert-Contains $before 'windows-x86' 'existing binary is present before the failed upgrade'
+    $tagDir = Join-Path $WorkDir "releases\download\$PinTag"
+    Set-Content -LiteralPath (Join-Path $tagDir 'SHA256SUMS.txt') -Value ("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff  $ArchiveName") -Encoding ascii
+    $r = Invoke-Installer -EnvVars @{
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
+        PATH                   = [System.IO.Path]::GetTempPath()
+    }
+    if ($r.ExitCode -eq 0) {
+        Fail-Test 'upgrade install with a bad checksum should fail'
+    }
+    Assert-Contains $r.Combined 'checksum mismatch' 'upgrade mismatch message'
+    $after = [System.IO.File]::ReadAllText($bin)
+    Assert-Eq $after $before 'checksum mismatch leaves the old binary working'
+    Pass-Test 'checksum mismatch fails closed and leaves the old binary working'
+}
+
+function Test-LockedExeRenameAside {
+    Setup-ReleaseTree
+    $installDir = Join-Path $WorkDir 'locked-exe-install'
+    New-Item -ItemType Directory -Path $installDir | Out-Null
+    $bin = Join-Path $installDir 'fi-auth.exe'
+    $old = Join-Path $installDir 'fi-auth.exe.old'
+    [System.IO.File]::WriteAllText($bin, 'locked-old-binary')
+
+    # A running Windows executable typically allows rename/delete sharing.
+    $share = [System.IO.FileShare]::Read -bor [System.IO.FileShare]::Delete
+    $lock = [System.IO.File]::Open(
+        $bin,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        $share
+    )
+    try {
+        $r = Invoke-Installer -EnvVars @{
+            FI_AUTH_VERSION       = $PinTag
+            FI_AUTH_ARCH          = 'x86_64'
+            FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+            FI_AUTH_INSTALL_DIR   = $installDir
+            PATH                   = [System.IO.Path]::GetTempPath()
+        }
+        if ($r.ExitCode -ne 0) {
+            Fail-Test "locked exe install failed: $($r.Combined)"
+        }
+        $got = [System.IO.File]::ReadAllText($bin)
+        Assert-Contains $got 'windows-x86' 'locked install places the new binary'
+        if (-not (Test-Path -LiteralPath $old -PathType Leaf)) {
+            Fail-Test 'locked install must move the existing fi-auth.exe aside to fi-auth.exe.old'
+        }
+        $aside = [System.IO.File]::ReadAllText($old)
+        Assert-Eq $aside 'locked-old-binary' 'rename-aside keeps the previous binary bytes'
+    } finally {
+        $lock.Dispose()
+    }
+
+    $r = Invoke-Installer -EnvVars @{
+        FI_AUTH_VERSION       = $PinTag
+        FI_AUTH_ARCH          = 'x86_64'
+        FI_AUTH_DOWNLOAD_BASE = $script:DownloadBase
+        FI_AUTH_INSTALL_DIR   = $installDir
+        PATH                   = [System.IO.Path]::GetTempPath()
+    }
+    if ($r.ExitCode -ne 0) {
+        Fail-Test "second install after unlock failed: $($r.Combined)"
+    }
+    if (Test-Path -LiteralPath $old) {
+        Fail-Test 'the next installer run must delete fi-auth.exe.old'
+    }
+    Pass-Test 'Windows locked exe is renamed aside and .old is deleted on the next run'
+}
+
 function Test-InstallMissingChecksumDoesNotInstall {
     Setup-ReleaseTree
     $tagDir = Join-Path $WorkDir "releases\download\$PinTag"
@@ -720,6 +808,8 @@ try {
     Test-ChecksumPassAndFailClosed
     Test-LocalArchiveInstall
     Test-InstallChecksumMismatchDoesNotInstall
+    Test-InstallChecksumMismatchLeavesExistingBinary
+    Test-LockedExeRenameAside
     Test-InstallMissingChecksumDoesNotInstall
     Test-LatestRedirect
     Test-VersionPinningInstall

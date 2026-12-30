@@ -3,6 +3,7 @@
 //! `fi-auth --password` opens the identity provider's password-change page.
 //! `fi-auth --mfa-register` opens the WebAuthn enrollment page.
 //! `fi-auth --install grok` and `fi-auth --install goose` write harness config.
+//! `fi-auth --upgrade` updates this binary in place through the official installer.
 
 use fi_auth::cache::{self, CachePathError, PrintError};
 use fi_auth::callback::Limits;
@@ -15,7 +16,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]
+    "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--upgrade|--install grok|goose]
   --token    print an access token to stdout, refreshing it if needed,
              or fail with no output
   --login    sign in with the browser (OIDC + PKCE S256)
@@ -37,6 +38,9 @@ const USAGE: &str =
              identity provider's WebAuthn enrollment page. Insert and touch
              your YubiKey when prompted, then run fi-auth --login --fresh
              to verify 2FA
+  --upgrade  update this binary in place with the official installer.
+             Skips the reinstall when already on the latest release.
+             Refuses cargo installs. --force reinstalls anyway
   --install grok
              merge the Fields Intelligence models and auth provider into
              ~/.grok/config.toml without clobbering other settings.
@@ -308,6 +312,22 @@ fn grok_build_install(bin_override: Option<&str>, set_default: bool) -> ExitCode
     }
 }
 
+fn upgrade(force: bool) -> ExitCode {
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    let code = fi_auth::upgrade::run(
+        &fi_auth::upgrade::SystemHost,
+        force,
+        &mut stdout,
+        &mut stderr,
+    );
+    if code == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(u8::try_from(code).unwrap_or(1))
+    }
+}
+
 fn goose_install(bin_override: Option<&str>) -> ExitCode {
     let current = match std::env::current_exe() {
         Ok(path) => path,
@@ -366,6 +386,8 @@ fn dispatch(args: &[&str]) -> ExitCode {
     let mut password_flag = false;
     let mut mfa_register_flag = false;
     let mut install = false;
+    let mut upgrade_flag = false;
+    let mut force = false;
     let mut fresh = false;
     let mut local_only = false;
     let mut set_default = false;
@@ -401,6 +423,16 @@ fn dispatch(args: &[&str]) -> ExitCode {
             }
             "--install" => {
                 if !set_once(&mut install) {
+                    return usage_error();
+                }
+            }
+            "--upgrade" => {
+                if !set_once(&mut upgrade_flag) {
+                    return usage_error();
+                }
+            }
+            "--force" => {
+                if !set_once(&mut force) {
                     return usage_error();
                 }
             }
@@ -448,6 +480,7 @@ fn dispatch(args: &[&str]) -> ExitCode {
         password_flag,
         mfa_register_flag,
         install,
+        upgrade_flag,
     ]
     .into_iter()
     .filter(|seen| *seen)
@@ -459,6 +492,9 @@ fn dispatch(args: &[&str]) -> ExitCode {
         return usage_error();
     }
     if local_only && !logout_flag {
+        return usage_error();
+    }
+    if force && !upgrade_flag {
         return usage_error();
     }
     if (bin.is_some() || set_default) && !install {
@@ -482,6 +518,9 @@ fn dispatch(args: &[&str]) -> ExitCode {
     }
     if mfa_register_flag {
         return mfa_register();
+    }
+    if upgrade_flag {
+        return upgrade(force);
     }
 
     match target {
@@ -507,6 +546,7 @@ fn dispatch(args: &[&str]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    fi_auth::upgrade::cleanup_windows_old_exe();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {

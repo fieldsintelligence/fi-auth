@@ -96,6 +96,7 @@ fn readme_covers_goose_and_grok_install() {
         "fi-auth --password",
         "fi-auth --mfa-register",
         "fi-auth --help",
+        "fi-auth --upgrade",
     ] {
         assert!(
             readme.contains(needle),

@@ -356,7 +356,7 @@ fn cli_goose_install_and_bin_are_accepted_flags() {
     assert!(usage.contains("--bin PATH"), "{usage}");
     assert!(
         usage.contains(
-            "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--install grok|goose]"
+            "usage: fi-auth [--token|--login|--logout|--password|--mfa-register|--upgrade|--install grok|goose]"
         ),
         "{usage}"
     );

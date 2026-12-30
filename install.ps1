@@ -371,6 +371,14 @@ function Test-FiAuthPathContainsDir {
     return $false
 }
 
+function Remove-FiAuthOldBinary {
+    param([Parameter(Mandatory = $true)][string]$DestDir)
+    $oldPath = Join-Path $DestDir 'fi-auth.exe.old'
+    if (Test-Path -LiteralPath $oldPath) {
+        Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Install-FiAuthBinary {
     param(
         [Parameter(Mandatory = $true)][string]$Source,
@@ -379,12 +387,27 @@ function Install-FiAuthBinary {
     if (-not (Test-Path -LiteralPath $DestDir -PathType Container)) {
         New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
     }
+    Remove-FiAuthOldBinary -DestDir $DestDir
     $tmpName = '.fi-auth.' + [guid]::NewGuid().ToString('N') + '.tmp'
     $tmpPath = Join-Path $DestDir $tmpName
     $destPath = Join-Path $DestDir 'fi-auth.exe'
+    $oldPath = Join-Path $DestDir 'fi-auth.exe.old'
     try {
         Copy-Item -LiteralPath $Source -Destination $tmpPath -Force
-        Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
+        try {
+            Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
+        } catch {
+            # A running fi-auth.exe cannot be overwritten. Rename it aside,
+            # place the new binary, and leave .old for the next run to delete.
+            if (-not (Test-Path -LiteralPath $destPath -PathType Leaf)) {
+                throw
+            }
+            if (Test-Path -LiteralPath $oldPath) {
+                Remove-Item -LiteralPath $oldPath -Force
+            }
+            Move-Item -LiteralPath $destPath -Destination $oldPath -Force
+            Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
+        }
     } catch {
         if (Test-Path -LiteralPath $tmpPath) {
             Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue

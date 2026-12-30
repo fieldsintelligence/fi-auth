@@ -44,6 +44,11 @@
 //! - `--install grok` merges the Fields Intelligence models and auth
 //!   provider into `~/.grok/config.toml` without clobbering the user's
 //!   other grok-build settings.
+//! - `--upgrade` updates this binary in place by running the official
+//!   installer against the directory of the running executable. It skips
+//!   the reinstall when already on the latest release, refuses cargo
+//!   installs, and does not touch provider files or tokens.
+//!   `--upgrade --force` reinstalls even when already up to date.
 
 pub mod account;
 pub mod cache;
@@ -60,6 +65,7 @@ pub mod pkce;
 pub mod preflight;
 pub mod print;
 pub mod store;
+pub mod upgrade;
 
 /// Seconds a token must still have left before `--token` hands it out.
 ///

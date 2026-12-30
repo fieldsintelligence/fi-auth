@@ -154,6 +154,12 @@ fn orphaned_modifiers_and_conflicting_primary_flags_are_rejected() {
         vec!["--login", "--password"],
         vec!["--logout", "--token"],
         vec!["--login", "--install", "goose"],
+        vec!["--force"],
+        vec!["--upgrade", "--token"],
+        vec!["--upgrade", "--login"],
+        vec!["--upgrade", "--install", "goose"],
+        vec!["--force", "--login"],
+        vec!["--upgrade", "--fresh"],
     ] {
         assert_usage(&args);
     }
@@ -166,7 +172,7 @@ fn version_flags_print_package_version() {
         assert!(out.status.success(), "{flag}");
         assert_eq!(
             String::from_utf8(out.stdout).unwrap(),
-            "fi-auth 0.4.8\n",
+            "fi-auth 0.4.9\n",
             "{flag}"
         );
         assert!(out.stderr.is_empty(), "{flag}");
@@ -185,5 +191,53 @@ fn no_args_and_help_flags_print_help() {
         assert!(err.contains("--logout"), "{args:?}: {err}");
         assert!(err.contains("--password"), "{args:?}: {err}");
         assert!(err.contains("--mfa-register"), "{args:?}: {err}");
+        assert!(err.contains("--upgrade"), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn upgrade_flag_is_accepted_and_force_is_an_upgrade_modifier() {
+    // Cargo-path refusal happens before any network or installer work, so
+    // this stays hermetic while proving --upgrade is a primary action.
+    let dir = tempfile::tempdir().unwrap();
+    let cargo_home = dir.path().join("cargo-home");
+    let cargo_bin = cargo_home.join("bin");
+    std::fs::create_dir_all(&cargo_bin).unwrap();
+    let dest = cargo_bin.join(if cfg!(windows) {
+        "fi-auth.exe"
+    } else {
+        "fi-auth"
+    });
+    std::fs::copy(env!("CARGO_BIN_EXE_fi-auth"), &dest).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&dest).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&dest, perms).unwrap();
+    }
+
+    for args in [
+        &["--upgrade"][..],
+        &["--upgrade", "--force"],
+        &["--force", "--upgrade"],
+    ] {
+        let out = std::process::Command::new(&dest)
+            .args(args)
+            .env_clear()
+            .env("CARGO_HOME", &cargo_home)
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(2), "{args:?}");
+        assert!(!out.status.success(), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains("installed by cargo; run: cargo install fi-auth --force"),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("usage: fi-auth"), "{args:?}: {err}");
     }
 }

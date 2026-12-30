@@ -747,6 +747,41 @@ test_install_checksum_mismatch_does_not_install() {
 	pass 'install fails closed on checksum mismatch and leaves no binary'
 }
 
+test_install_checksum_mismatch_leaves_existing_binary() {
+	setup_release_tree
+	home="$WORKDIR/home-bad-keep"
+	mkdir -p "$home"
+	install_dir="$WORKDIR/bad-sum-keep"
+	HOME="$home" \
+		PATH="/usr/bin:/bin" \
+		FI_AUTH_VERSION="$PIN_TAG" \
+		FI_AUTH_OS=Linux \
+		FI_AUTH_ARCH=x86_64 \
+		FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+		FI_AUTH_INSTALL_DIR="$install_dir" \
+		sh "$INSTALL_SH" >/dev/null
+	before=$("$install_dir/fi-auth")
+	assert_contains "$before" 'linux-x86' 'existing binary runs before the failed upgrade'
+	printf '%s  %s\n' 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' "$ARCHIVE_NAME" \
+		>"$WORKDIR/releases/download/$PIN_TAG/SHA256SUMS.txt"
+	if err=$(
+		HOME="$home" \
+			PATH="/usr/bin:/bin" \
+			FI_AUTH_VERSION="$PIN_TAG" \
+			FI_AUTH_OS=Linux \
+			FI_AUTH_ARCH=x86_64 \
+			FI_AUTH_DOWNLOAD_BASE="$DOWNLOAD_BASE" \
+			FI_AUTH_INSTALL_DIR="$install_dir" \
+			sh "$INSTALL_SH" 2>&1
+	); then
+		fail 'upgrade install with a bad checksum should fail'
+	fi
+	assert_contains "$err" 'checksum mismatch' 'upgrade mismatch message'
+	after=$("$install_dir/fi-auth")
+	assert_eq "$after" "$before" 'checksum mismatch leaves the old binary working'
+	pass 'checksum mismatch fails closed and leaves the old binary working'
+}
+
 test_latest_redirect() {
 	if ! command -v python3 >/dev/null 2>&1; then
 		fail 'python3 is required to test latest-release redirect parsing'
@@ -835,6 +870,7 @@ test_missing_hash_tool
 test_local_archive_install
 test_mapping_selects_archive
 test_install_checksum_mismatch_does_not_install
+test_install_checksum_mismatch_leaves_existing_binary
 test_latest_redirect
 test_path_auto_appends_shell_rc_files
 test_path_preserves_rc_without_trailing_newline
