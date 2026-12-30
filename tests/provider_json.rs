@@ -6,7 +6,7 @@ use serde_json::Value;
 
 const PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/integrations/goose/custom_fields_gateway.json"
+    "/integrations/goose/custom_fields_intelligence_gateway.json"
 );
 
 fn provider() -> Value {
@@ -66,7 +66,7 @@ fn identity_and_engine() {
     let name = p["name"].as_str().unwrap();
     // Goose's registry treats `custom_`-prefixed ids as user providers
     // (`remove_custom_providers` on refresh), and the file is `<name>.json`.
-    assert_eq!(name, "custom_fields_gateway");
+    assert_eq!(name, "custom_fields_intelligence_gateway");
     assert!(PATH.ends_with(&format!("{name}.json")));
     assert_eq!(p["engine"], "openai");
     assert!(p["display_name"].as_str().is_some_and(|s| !s.is_empty()));

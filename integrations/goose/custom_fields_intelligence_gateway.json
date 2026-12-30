@@ -1,5 +1,5 @@
 {
-  "name": "custom_fields_gateway",
+  "name": "custom_fields_intelligence_gateway",
   "engine": "openai",
   "display_name": "Fields Intelligence",
   "description": "Fields Intelligence gateway. Credentials come from `fi-auth --token`; run `fi-auth --login` first.",

@@ -356,7 +356,7 @@ fn goose_install_does_not_build_and_aborts_before_write() {
     );
     let json = t
         .path()
-        .join("home/.config/goose/custom_providers/custom_fields_gateway.json");
+        .join("home/.config/goose/custom_providers/custom_fields_intelligence_gateway.json");
     assert!(
         !json.exists(),
         "PASS needs a failed preflight to leave the provider file unwritten"

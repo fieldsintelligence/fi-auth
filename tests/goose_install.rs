@@ -100,6 +100,54 @@ fn install_ok_with_output(root: &Path, bin: Option<&Path>) -> (PathBuf, String) 
     (dest, String::from_utf8(out).unwrap())
 }
 
+fn install_ok_with_diag(root: &Path) -> (PathBuf, String) {
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let resolver = FixedResolver::new(PUBLIC);
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let dest = install(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            ("GOOSE_PATH_ROOT", root.join("goose-root").to_str().unwrap()),
+        ]),
+        None,
+        Path::new(BIN),
+        &resolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap();
+    (dest, String::from_utf8(diag).unwrap())
+}
+
+fn custom_providers_dir(root: &Path) -> PathBuf {
+    root.join("goose-root/config/custom_providers")
+}
+
+fn write_legacy_provider(root: &Path, body: &str) -> PathBuf {
+    let dir = custom_providers_dir(root);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("custom_fields_gateway.json");
+    std::fs::write(&path, body).unwrap();
+    path
+}
+
+fn owned_legacy_json(command: &str) -> String {
+    format!(
+        r#"{{
+  "name": "custom_fields_gateway",
+  "auth": {{
+    "command": {command},
+    "args": ["--token"]
+  }}
+}}
+"#,
+        command = serde_json::to_string(command).unwrap()
+    )
+}
+
 #[test]
 fn config_dir_precedence_matches_goose() {
     #[cfg(windows)]
@@ -141,7 +189,7 @@ fn destination_is_under_custom_providers() {
     let dest = provider_destination(Path::new("/g/config"));
     assert_eq!(
         dest,
-        PathBuf::from("/g/config/custom_providers/custom_fields_gateway.json")
+        PathBuf::from("/g/config/custom_providers/custom_fields_intelligence_gateway.json")
     );
 }
 
@@ -162,7 +210,7 @@ fn atomic_write_is_mode_0600_and_replaces_existing() {
     let dest = dir
         .path()
         .join("custom_providers")
-        .join("custom_fields_gateway.json");
+        .join("custom_fields_intelligence_gateway.json");
     write_provider_file(&dest, "{\"v\":1}\n").unwrap();
     #[cfg(unix)]
     assert_eq!(mode_of(&dest), 0o600);
@@ -188,6 +236,11 @@ fn install_writes_provider_after_preflight() {
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
     assert_eq!(value["auth"]["command"], BIN);
+    assert_eq!(value["name"], "custom_fields_intelligence_gateway");
+    assert_eq!(
+        dest.file_name().and_then(|n| n.to_str()),
+        Some("custom_fields_intelligence_gateway.json")
+    );
     assert_eq!(value["base_url"], "https://ai.fieldsintelligence.com/v1");
     let models = value["models"].as_array().unwrap();
     assert_eq!(models.len(), 3);
@@ -335,7 +388,7 @@ fn cli_install_goose_with_and_without_bin_are_accepted() {
         assert!(err.contains("private or mesh"), "{args:?}: {err}");
         assert!(
             !dir.path()
-                .join("goose-root/config/custom_providers/custom_fields_gateway.json")
+                .join("goose-root/config/custom_providers/custom_fields_intelligence_gateway.json")
                 .exists(),
             "{args:?}"
         );
@@ -441,7 +494,7 @@ fn cli_relative_bin_is_rejected() {
     assert!(err.contains("absolute"), "{err}");
     let dest = dir
         .path()
-        .join("goose-root/config/custom_providers/custom_fields_gateway.json");
+        .join("goose-root/config/custom_providers/custom_fields_intelligence_gateway.json");
     assert!(!dest.exists());
 }
 
@@ -449,7 +502,7 @@ fn cli_relative_bin_is_rejected() {
 fn cli_preflight_failure_does_not_write() {
     let dir = tempfile::tempdir().unwrap();
     let goose_root = dir.path().join("goose-root");
-    let dest = goose_root.join("config/custom_providers/custom_fields_gateway.json");
+    let dest = goose_root.join("config/custom_providers/custom_fields_intelligence_gateway.json");
     let out = bin_cmd(&["--install", "goose"])
         .env("HOME", dir.path())
         .env("GOOSE_PATH_ROOT", &goose_root)
@@ -520,4 +573,194 @@ fn install_goose_is_quiet_when_path_has_no_stale_binary() {
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
     assert_eq!(value["auth"]["args"], serde_json::json!(["--token"]));
+}
+
+#[test]
+fn install_writes_new_provider_file_name_and_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = install_ok(dir.path(), None);
+    assert_eq!(
+        dest,
+        custom_providers_dir(dir.path()).join("custom_fields_intelligence_gateway.json")
+    );
+    assert!(dest.is_file());
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+    assert_eq!(value["name"], "custom_fields_intelligence_gateway");
+    assert!(
+        !custom_providers_dir(dir.path())
+            .join("custom_fields_gateway.json")
+            .exists(),
+        "install must not write the legacy provider file"
+    );
+}
+
+#[test]
+fn install_removes_legacy_provider_owned_by_fi_auth() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = write_legacy_provider(dir.path(), &owned_legacy_json("/opt/fi-auth/bin/fi-auth"));
+    let (dest, diag) = install_ok_with_diag(dir.path());
+    assert!(dest.is_file(), "new provider file must be written first");
+    assert!(
+        !legacy.exists(),
+        "owned legacy provider must be removed after the new file is written"
+    );
+    assert!(
+        diag.contains("fi-auth: removed legacy Goose provider custom_fields_gateway.json"),
+        "{diag}"
+    );
+}
+
+#[test]
+fn install_removes_legacy_provider_owned_by_fi_auth_exe() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = write_legacy_provider(
+        dir.path(),
+        &owned_legacy_json(r"C:\Program Files\fi-auth\fi-auth.exe"),
+    );
+    let dest = install_ok(dir.path(), None);
+    assert!(dest.is_file());
+    assert!(
+        !legacy.exists(),
+        "legacy provider whose command basename is fi-auth.exe must be removed"
+    );
+}
+
+#[test]
+fn install_keeps_legacy_provider_with_foreign_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = owned_legacy_json("/usr/bin/other-token");
+    let legacy = write_legacy_provider(dir.path(), &body);
+    let (dest, diag) = install_ok_with_diag(dir.path());
+    assert!(dest.is_file());
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), body);
+    assert!(
+        diag.contains(&legacy.display().to_string()),
+        "kept-file note must name the path: {diag}"
+    );
+    assert!(
+        !diag.contains("removed legacy Goose provider"),
+        "must not claim removal of a foreign file: {diag}"
+    );
+}
+
+#[test]
+fn install_keeps_legacy_provider_with_foreign_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = r#"{
+  "name": "someone_elses_provider",
+  "auth": {
+    "command": "/opt/fi-auth/bin/fi-auth",
+    "args": ["--token"]
+  }
+}
+"#;
+    let legacy = write_legacy_provider(dir.path(), body);
+    let (dest, diag) = install_ok_with_diag(dir.path());
+    assert!(dest.is_file());
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), body);
+    assert!(
+        diag.contains(&legacy.display().to_string()),
+        "kept-file note must name the path: {diag}"
+    );
+    assert!(
+        !diag.contains("removed legacy Goose provider"),
+        "must not claim removal of a foreign file: {diag}"
+    );
+}
+
+#[test]
+fn install_keeps_legacy_provider_with_invalid_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = "this is not json\n";
+    let legacy = write_legacy_provider(dir.path(), body);
+    let (dest, diag) = install_ok_with_diag(dir.path());
+    assert!(dest.is_file());
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), body);
+    assert!(
+        diag.contains(&legacy.display().to_string()),
+        "kept-file note must name the path: {diag}"
+    );
+    assert!(
+        !diag.contains("removed legacy Goose provider"),
+        "must not claim removal of invalid JSON: {diag}"
+    );
+}
+
+#[test]
+fn install_without_legacy_provider_prints_no_cleanup_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let (dest, diag) = install_ok_with_diag(dir.path());
+    assert!(dest.is_file());
+    assert!(
+        !diag.contains("legacy Goose provider"),
+        "no legacy file means no cleanup note: {diag}"
+    );
+    assert!(
+        !diag.contains("custom_fields_gateway.json"),
+        "no legacy file means no cleanup note: {diag}"
+    );
+}
+
+#[test]
+fn install_goose_legacy_cleanup_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = write_legacy_provider(dir.path(), &owned_legacy_json(BIN));
+    let (first, first_diag) = install_ok_with_diag(dir.path());
+    assert!(first.is_file());
+    assert!(!legacy.exists());
+    assert!(
+        first_diag.contains("fi-auth: removed legacy Goose provider custom_fields_gateway.json"),
+        "{first_diag}"
+    );
+    let first_body = std::fs::read_to_string(&first).unwrap();
+
+    let (second, second_diag) = install_ok_with_diag(dir.path());
+    assert_eq!(second, first);
+    assert_eq!(std::fs::read_to_string(&second).unwrap(), first_body);
+    assert!(!legacy.exists());
+    assert!(
+        !second_diag.contains("legacy Goose provider"),
+        "re-running install must not print a cleanup note: {second_diag}"
+    );
+    assert!(
+        !second_diag.contains("custom_fields_gateway.json"),
+        "re-running install must not print a cleanup note: {second_diag}"
+    );
+}
+
+#[test]
+fn preflight_failure_does_not_remove_legacy_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let body = owned_legacy_json(BIN);
+    let legacy = write_legacy_provider(dir.path(), &body);
+    let dest = provider_destination(&dir.path().join("goose-root/config"));
+    let resolver = FixedResolver::new(PRIVATE);
+    let mut diag = Vec::new();
+    let mut out = Vec::new();
+    let err = install(
+        env_of(&[
+            ("HOME", home.to_str().unwrap()),
+            (
+                "GOOSE_PATH_ROOT",
+                dir.path().join("goose-root").to_str().unwrap(),
+            ),
+        ]),
+        None,
+        Path::new(BIN),
+        &resolver,
+        &NoConnector,
+        &mut diag,
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(err.contains("private or mesh"), "{err}");
+    assert!(!dest.exists(), "preflight failure wrote {}", dest.display());
+    assert_eq!(
+        std::fs::read_to_string(&legacy).unwrap(),
+        body,
+        "legacy file must stay until the new file is written"
+    );
 }
