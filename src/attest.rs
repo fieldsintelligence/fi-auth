@@ -36,10 +36,10 @@ pub fn verify_sums_attestation(sums: &[u8], api_json: &[u8], tag: &str) -> Resul
         return Err(api_error_message(tag));
     };
     if attestations.is_empty() {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     }
     let digest = hex_sha256(sums);
-    let mut last_err = "release attestation is missing or mismatched".to_string();
+    let mut last_err = mismatch_message(tag);
     for attestation in attestations {
         match check_attestation(attestation, &digest, tag) {
             Ok(commit) => return Ok(commit),
@@ -53,29 +53,29 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<Str
     let bundle = attestation
         .get("bundle")
         .filter(|value| !value.is_null())
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+        .ok_or_else(|| mismatch_message(tag))?;
     let payload_type = bundle
         .pointer("/dsseEnvelope/payloadType")
         .and_then(Value::as_str)
         .unwrap_or("");
     if payload_type != PAYLOAD_TYPE {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     }
     let payload_b64 = bundle
         .pointer("/dsseEnvelope/payload")
         .and_then(Value::as_str)
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+        .ok_or_else(|| mismatch_message(tag))?;
     let payload = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload_b64)
-        .map_err(|_| "release attestation is missing or mismatched".to_string())?;
-    let statement: Value = serde_json::from_slice(&payload)
-        .map_err(|_| "release attestation is missing or mismatched".to_string())?;
+        .map_err(|_| mismatch_message(tag))?;
+    let statement: Value =
+        serde_json::from_slice(&payload).map_err(|_| mismatch_message(tag))?;
     if statement.get("predicateType").and_then(Value::as_str) != Some(PREDICATE) {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     }
     let subjects = statement
         .get("subject")
         .and_then(Value::as_array)
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+        .ok_or_else(|| mismatch_message(tag))?;
     let matched = subjects.iter().any(|subject| {
         subject
             .pointer("/digest/sha256")
@@ -83,12 +83,12 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<Str
             .is_some_and(|value| value.eq_ignore_ascii_case(digest))
     });
     if !matched {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     }
     let want_ref = format!("refs/tags/{tag}");
     let workflow = statement
         .pointer("/predicate/buildDefinition/externalParameters/workflow")
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+        .ok_or_else(|| mismatch_message(tag))?;
     let claim_repo = workflow
         .get("repository")
         .and_then(Value::as_str)
@@ -96,7 +96,7 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<Str
     let claim_path = workflow.get("path").and_then(Value::as_str).unwrap_or("");
     let claim_ref = workflow.get("ref").and_then(Value::as_str).unwrap_or("");
     if !repository_matches(claim_repo) || claim_path != WORKFLOW || claim_ref != want_ref {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     }
     if let Some(builder) = statement
         .pointer("/predicate/runDetails/builder/id")
@@ -104,13 +104,13 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<Str
     {
         let want = format!("{REPO_URL}/{WORKFLOW}@{want_ref}");
         if builder != want {
-            return Err("release attestation is missing or mismatched".into());
+            return Err(mismatch_message(tag));
         }
     }
     let deps = statement
         .pointer("/predicate/buildDefinition/resolvedDependencies")
         .and_then(Value::as_array)
-        .ok_or_else(|| "release attestation is missing or mismatched".to_string())?;
+        .ok_or_else(|| mismatch_message(tag))?;
     let want = format!("git+{REPO_URL}@{want_ref}");
     let commit = deps.iter().find_map(|dep| {
         let uri = dep.get("uri").and_then(Value::as_str)?;
@@ -122,10 +122,10 @@ fn check_attestation(attestation: &Value, digest: &str, tag: &str) -> Result<Str
             .map(str::to_string)
     });
     let Some(commit) = commit else {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     };
     if !valid_git_commit(&commit) {
-        return Err("release attestation is missing or mismatched".into());
+        return Err(mismatch_message(tag));
     }
     Ok(commit.to_ascii_lowercase())
 }
@@ -196,14 +196,28 @@ fn allowed_attestation_url(url: &str) -> Result<(), String> {
     }
 }
 
+fn mismatch_message(tag: &str) -> String {
+    format!(
+        "release attestation is missing or mismatched. {}",
+        installer_rerun_hint(tag)
+    )
+}
+
 fn api_error_message(tag: &str) -> String {
+    format!(
+        "could not verify the release attestation from the GitHub API. {}",
+        installer_rerun_hint(tag)
+    )
+}
+
+fn installer_rerun_hint(tag: &str) -> String {
     if cfg!(windows) {
         format!(
-            "could not verify the release attestation from the GitHub API. Rerun the tools-page installer pinned to the tag: $env:FI_AUTH_VERSION = \"{tag}\"; irm https://fieldsintelligence.com/install/fi-auth.ps1 | iex"
+            "Rerun the tag-pinned installer: $env:FI_AUTH_VERSION = \"{tag}\"; irm https://raw.githubusercontent.com/fieldsintelligence/fi-auth/{tag}/install.ps1 | iex"
         )
     } else {
         format!(
-            "could not verify the release attestation from the GitHub API. Rerun the tools-page installer pinned to the tag: FI_AUTH_VERSION={tag} sh -c \"$(curl -fsSL https://fieldsintelligence.com/install/fi-auth.sh)\""
+            "Rerun the tag-pinned installer: FI_AUTH_VERSION={tag} sh -c \"$(curl -fsSL https://raw.githubusercontent.com/fieldsintelligence/fi-auth/{tag}/install.sh)\""
         )
     }
 }
