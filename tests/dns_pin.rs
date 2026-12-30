@@ -57,7 +57,8 @@ impl RebindResolver {
 impl Resolver for RebindResolver {
     fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         let mut calls = self.calls.lock().unwrap();
-        let n = calls.entry(host.to_ascii_lowercase()).or_insert(0);
+        let key = host.trim_end_matches('.').to_ascii_lowercase();
+        let n = calls.entry(key).or_insert(0);
         *n += 1;
         if *n == 1 {
             Ok(vec![ip(APPROVED)])
@@ -327,6 +328,70 @@ fn separate_token_host_is_guarded_and_pinned_against_rebinding() {
     assert!(
         resolver.count(TOKEN_HOST) >= 1,
         "token host was not guarded"
+    );
+}
+
+/// Issuer `https://host./...`: a trailing DNS dot must pin and compare as
+/// the same host. A resolver that answers public then private must not
+/// steer the refresh onto the private address.
+#[test]
+fn trailing_dot_issuer_is_pinned_against_rebinding() {
+    if !ensure_approved_bind() {
+        return;
+    }
+
+    let port = {
+        let l = TcpListener::bind(SocketAddr::new(ip(APPROVED), 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        port
+    };
+    // Trailing-dot issuer; discovery names the same host without the dot.
+    // Same-host check strips the dot, so a pin stored as `localhost.` would
+    // miss the token URL and re-resolve.
+    let issuer = format!("http://localhost.:{port}{ISSUER_PATH}");
+    let token_endpoint = format!("http://localhost:{port}/application/o/token/");
+    let issuer_for_http = issuer.clone();
+    let token_for_http = token_endpoint.clone();
+    let approved = Tap::http(
+        SocketAddr::new(ip(APPROVED), port),
+        move |method, target| {
+            if method == "GET" && target.contains("openid-configuration") {
+                (200, discovery_body(&issuer_for_http, &token_for_http))
+            } else if method == "POST" && target.contains("/token") {
+                (200, token_body())
+            } else {
+                (404, String::new())
+            }
+        },
+    );
+    let rebound = bind_rebound(port);
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = write_expired_cache(dir.path());
+    let store = MemoryStore::with(OLD_RT);
+    let resolver = RebindResolver::new();
+    let mut diag = Vec::new();
+    let result = run_print_with(
+        &cache,
+        &cfg(&issuer),
+        &store,
+        NOW,
+        REFRESH_BUDGET,
+        &resolver,
+        &NoConnector,
+        &mut diag,
+    );
+
+    assert_eq!(
+        rebound_hits(&rebound),
+        0,
+        "trailing-dot issuer followed a rebound loopback address"
+    );
+    assert!(
+        approved.hits() >= 1,
+        "trailing-dot issuer did not use the guard-approved address; refresh={result:?} stderr={}",
+        String::from_utf8_lossy(&diag)
     );
 }
 

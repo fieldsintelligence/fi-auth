@@ -145,7 +145,7 @@ pub fn check_url_scheme(url: &url::Url) -> Result<(), String> {
             let loopback = match url.host() {
                 Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
                 Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                Some(url::Host::Domain(d)) => d == "localhost",
+                Some(url::Host::Domain(d)) => crate::preflight::normalize_host(d) == "localhost",
                 None => false,
             };
             if loopback {

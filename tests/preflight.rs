@@ -953,6 +953,33 @@ fn ipv4_literal_urls_keep_private_and_mesh_behavior() {
 }
 
 #[test]
+fn trailing_dot_host_pins_match_the_same_name_without_the_dot() {
+    assert_eq!(
+        fi_auth::preflight::host_key("https://Host.Example./v1").unwrap(),
+        fi_auth::preflight::host_key("https://host.example/v1").unwrap()
+    );
+    let resolver = FakeResolver {
+        addrs: vec![ip("198.18.128.7")],
+        calls: Mutex::new(Vec::new()),
+    };
+    let connector = FakeConnector {
+        up: Vec::new(),
+        calls: Mutex::new(Vec::new()),
+    };
+    let mut err = Vec::new();
+    let pins = run(
+        &["https://Host.Example./v1"],
+        &resolver,
+        &connector,
+        &mut err,
+    )
+    .unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].host, "host.example");
+    assert!(!pins[0].host.ends_with('.'), "{}", pins[0].host);
+}
+
+#[test]
 fn goose_install_does_not_reimplement_the_address_rule() {
     let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/goose.rs"));
     let shared = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));

@@ -398,6 +398,14 @@ struct Target {
     literal: Option<IpAddr>,
 }
 
+/// Lowercase a DNS name and strip one trailing dot so `host.` and `host`
+/// pin and compare as the same host.
+pub fn normalize_host(name: &str) -> String {
+    name.strip_suffix('.')
+        .unwrap_or(name)
+        .to_ascii_lowercase()
+}
+
 /// Host used to decide whether two URLs are the same place, lowercase and
 /// without a trailing DNS dot.
 pub fn host_key(raw: &str) -> Result<String, String> {
@@ -413,8 +421,8 @@ fn parse_target(raw: &str) -> Result<Target, String> {
     let port = url.port().unwrap_or(443);
     match url.host() {
         Some(url::Host::Domain(name)) if !name.is_empty() => {
-            let host = name.to_string();
-            let host_key = host.trim_end_matches('.').to_ascii_lowercase();
+            let host = normalize_host(name);
+            let host_key = host.clone();
             Ok(Target {
                 host,
                 host_key,
