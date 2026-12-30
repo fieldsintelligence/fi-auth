@@ -11,9 +11,11 @@
 //! version or newer. Provider files and tokens are not touched.
 //! The address guard does not apply: this command sends no tokens.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(unix)]
+use std::process::Stdio;
 use url::Url;
 
 /// GitHub Releases latest URL. The installer follows the same redirect.
@@ -561,12 +563,24 @@ fn download_one_hop(url: &str, max_bytes: u64) -> Result<DownloadHop, String> {
     }
 }
 
+/// Read at most `max_bytes` from `reader`. Fail closed if any more bytes arrive.
+fn read_capped(mut reader: impl Read, max_bytes: u64, url: &str) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    let mut limited = reader.by_ref().take(max_bytes.saturating_add(1));
+    limited
+        .read_to_end(&mut body)
+        .map_err(|_| format!("download failed: {url}"))?;
+    if body.len() as u64 > max_bytes {
+        return Err(format!("download exceeded size cap: {url}"));
+    }
+    Ok(body)
+}
+
 #[cfg(unix)]
 fn download_one_hop_curl(url: &str, max_bytes: u64) -> Result<DownloadHop, String> {
     let tmp = private_tempdir()?;
-    let body_path = tmp.path().join("body");
     let header_path = tmp.path().join("headers");
-    let status = Command::new("curl")
+    let mut child = match Command::new("curl")
         .args([
             "-sS",
             "--proto",
@@ -587,16 +601,37 @@ fn download_one_hop_curl(url: &str, max_bytes: u64) -> Result<DownloadHop, Strin
         ])
         .arg(&header_path)
         .arg("-o")
-        .arg(&body_path)
+        .arg("-")
         .arg(url)
-        .status();
-    match status {
+        .stdout(Stdio::piped())
+        .spawn()
+    {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             return Err("curl is required for --upgrade".into());
         }
         Err(err) => return Err(format!("cannot run curl: {err}")),
-        Ok(status) if !status.success() => return Err(format!("download failed: {url}")),
-        Ok(_) => {}
+        Ok(child) => child,
+    };
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("download failed: {url}"))?;
+    let body = match read_capped(stdout, max_bytes, url) {
+        Ok(body) => body,
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+    };
+    let status = child
+        .wait()
+        .map_err(|err| format!("cannot run curl: {err}"))?;
+    if !status.success() {
+        if status.code() == Some(63) {
+            return Err(format!("download exceeded size cap: {url}"));
+        }
+        return Err(format!("download failed: {url}"));
     }
     let headers = std::fs::read_to_string(&header_path)
         .map_err(|e| format!("cannot read download headers: {e}"))?;
@@ -624,10 +659,6 @@ fn download_one_hop_curl(url: &str, max_bytes: u64) -> Result<DownloadHop, Strin
     }
     if !(200..300).contains(&code) {
         return Err(format!("download failed: {url}"));
-    }
-    let body = std::fs::read(&body_path).map_err(|e| format!("cannot read download: {e}"))?;
-    if body.len() as u64 > max_bytes {
-        return Err(format!("download exceeded size cap: {url}"));
     }
     Ok(DownloadHop {
         body,
@@ -670,13 +701,7 @@ fn download_one_hop_reqwest(url: &str, max_bytes: u64) -> Result<DownloadHop, St
     if !status.is_success() {
         return Err(format!("download failed: {url}"));
     }
-    let mut body = Vec::new();
-    let mut limited = std::io::Read::take(response, max_bytes.saturating_add(1));
-    std::io::Read::read_to_end(&mut limited, &mut body)
-        .map_err(|_| format!("download failed: {url}"))?;
-    if body.len() as u64 > max_bytes {
-        return Err(format!("download exceeded size cap: {url}"));
-    }
+    let body = read_capped(response, max_bytes, url)?;
     Ok(DownloadHop {
         body,
         redirect: None,
@@ -763,5 +788,112 @@ fn installer_command(script: &Path) -> Result<Command, String> {
     {
         let _ = script;
         Err("fi-auth --upgrade supports Linux, macOS, and Windows only".into())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_download_cap_tests {
+    use super::download_https;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn unix_download_caps_streamed_bytes_without_content_length() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("cert.pem");
+        let key = dir.path().join("key.pem");
+        let status = Command::new("openssl")
+            .args([
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-keyout",
+                key.to_str().unwrap(),
+                "-out",
+                cert.to_str().unwrap(),
+                "-days",
+                "1",
+                "-nodes",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("openssl");
+        assert!(
+            status.success(),
+            "openssl could not make a test certificate"
+        );
+
+        let mut server = Command::new("python3")
+            .arg("-c")
+            .arg(
+                r#"
+import ssl, socket, sys, time
+cert, key = sys.argv[1], sys.argv[2]
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(cert, key)
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(("127.0.0.1", 0))
+sock.listen(1)
+print(sock.getsockname()[1], flush=True)
+conn, _ = sock.accept()
+tls = ctx.wrap_socket(conn, server_side=True)
+data = b""
+while b"\r\n\r\n" not in data:
+    chunk = tls.recv(4096)
+    if not chunk:
+        break
+    data += chunk
+# No Content-Length: curl --max-filesize does not apply.
+tls.sendall(b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\n\r\n" + b"x" * 65)
+time.sleep(30)
+"#,
+            )
+            .arg(cert.to_str().unwrap())
+            .arg(key.to_str().unwrap())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("python3 https server");
+        let mut port_line = String::new();
+        BufReader::new(server.stdout.take().unwrap())
+            .read_line(&mut port_line)
+            .unwrap();
+        let port: u16 = port_line.trim().parse().expect("server port");
+
+        let previous = std::env::var_os("CURL_CA_BUNDLE");
+        std::env::set_var("CURL_CA_BUNDLE", &cert);
+        let url = format!("https://127.0.0.1:{port}/oversized");
+        let started = Instant::now();
+        let result = download_https(&url, 64, false);
+        let elapsed = started.elapsed();
+        match previous {
+            Some(value) => std::env::set_var("CURL_CA_BUNDLE", value),
+            None => std::env::remove_var("CURL_CA_BUNDLE"),
+        }
+        let _ = server.kill();
+        let _ = server.wait();
+
+        assert!(
+            result.is_err(),
+            "oversized body without Content-Length must fail closed: {result:?}"
+        );
+        let err = result.unwrap_err();
+        assert!(err.contains("size cap"), "{err}");
+        assert!(
+            elapsed < Duration::from_secs(15),
+            "size cap must abort the stream instead of waiting for curl --max-time; elapsed={elapsed:?}"
+        );
     }
 }
