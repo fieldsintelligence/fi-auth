@@ -45,7 +45,7 @@
 //!   provider into `~/.grok/config.toml` without clobbering the user's
 //!   other grok-build settings.
 //! - `--upgrade` updates this binary in place by running the official
-//!   installer from the resolved release tag. It verifies the GitHub
+//!   installer from the attested commit SHA. It verifies the GitHub
 //!   attestation for `SHA256SUMS.txt`, downloads the platform archive
 //!   once, skips the reinstall when already on the latest release,
 //!   refuses a downgrade unless `--allow-downgrade` is set, refuses cargo
