@@ -170,6 +170,9 @@ fn cache_check_needs_no_store_or_client() {
 
 #[test]
 fn store_probe_runs_before_discovery() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |method, target, base| {
         assert_eq!(method, "GET");
         assert!(target.contains("openid-configuration"), "{target}");
@@ -238,6 +241,9 @@ fn store_probe_runs_before_discovery() {
 
 #[test]
 fn bad_cache_path_does_not_probe_the_store() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let seen = AtomicBool::new(false);
     struct PanicStore<'a>(&'a AtomicBool);
     impl SecretStore for PanicStore<'_> {

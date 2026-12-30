@@ -22,6 +22,9 @@ fn jwt(payload: &str) -> String {
 
 #[test]
 fn code_exchange_refuses_foreign_azp_and_stores_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let foreign = jwt(r#"{"azp":"other","sid":"synthetic-sid"}"#);
     let body = serde_json::json!({
         "access_token": foreign,

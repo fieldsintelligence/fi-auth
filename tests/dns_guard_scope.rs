@@ -466,6 +466,9 @@ fn login_rejects_each_blocked_range() {
 
 #[test]
 fn login_accepts_198_18_fake_ip_and_a_public_address() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     // After the guard, the client is pinned to the checked address. The mock
     // listens on FAKE_IP, so the success path uses that bindable address.
     // Classification of other public and 198.18 addresses is in preflight.rs.
@@ -510,6 +513,9 @@ fn token_refresh_rejects_each_blocked_range() {
 
 #[test]
 fn token_refresh_accepts_198_18_fake_ip_and_a_public_address() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let addr = FAKE_IP;
     let dir = tempfile::tempdir().unwrap();
     let cache = write_expired_cache(dir.path());
@@ -621,6 +627,9 @@ fn logout_rejects_each_blocked_range() {
 
 #[test]
 fn logout_accepts_198_18_fake_ip_and_a_public_address() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let addr = FAKE_IP;
     let server = logout_idp();
     let issuer = format!("{}/application/o/fields/", server.base);

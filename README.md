@@ -631,3 +631,22 @@ cargo build --release --locked
 ```sh
 cargo test --locked
 ```
+
+Pinned-network tests bind `198.18.128.7`, a fake-IP DNS address the
+address guard treats as public. Assign it on loopback before those tests
+can run:
+
+```sh
+# Linux
+sudo ip addr add 198.18.128.7/32 dev lo
+# macOS
+sudo ifconfig lo0 alias 198.18.128.7
+```
+
+```powershell
+# Windows
+netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 198.18.128.7 255.255.255.255
+```
+
+If that address is not bound and `CI` is unset or empty, those tests print
+one skip line and pass. CI sets `CI`, so a missing address fails the job.

@@ -123,6 +123,9 @@ fn valid_cache_is_printed_without_keychain_or_network() {
 
 #[test]
 fn expired_cache_refreshes_and_rotates() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = write_cache(d.path(), OLD_AT, NOW - 10);
     let store = MemoryStore::with(OLD_RT);
@@ -176,6 +179,9 @@ fn expired_cache_refreshes_and_rotates() {
 
 #[test]
 fn missing_cache_refreshes() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("sub").join("token.json");
     let store = MemoryStore::with(OLD_RT);
@@ -189,6 +195,9 @@ fn missing_cache_refreshes() {
 
 #[test]
 fn malformed_cache_refreshes() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("token.json");
     fs::write(&p, "garbage").unwrap();
@@ -204,6 +213,9 @@ fn malformed_cache_refreshes() {
 
 #[test]
 fn no_rotation_keeps_the_old_refresh_token() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = write_cache(d.path(), OLD_AT, NOW - 10);
     let store = MemoryStore::with(OLD_RT);
@@ -239,6 +251,9 @@ fn keychain_unavailable_fails_closed() {
 
 #[test]
 fn invalid_grant_fails_closed_and_deletes_the_entry() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = write_cache(d.path(), OLD_AT, NOW - 10);
     let store = MemoryStore::with(OLD_RT);
@@ -258,6 +273,9 @@ fn invalid_grant_fails_closed_and_deletes_the_entry() {
 
 #[test]
 fn other_token_errors_fail_closed_and_keep_the_entry() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     for (status, body) in [
         (500, "oops".to_string()),
         (400, r#"{"error":"invalid_client"}"#.to_string()),
@@ -292,6 +310,9 @@ fn network_error_fails_closed_and_keeps_the_entry() {
 
 #[test]
 fn discovery_failure_fails_closed() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = write_cache(d.path(), OLD_AT, NOW - 10);
     let store = MemoryStore::with(OLD_RT);
@@ -315,6 +336,9 @@ fn discovery_failure_fails_closed() {
 
 #[test]
 fn slow_server_times_out_within_budget() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = write_cache(d.path(), OLD_AT, NOW - 10);
     let store = MemoryStore::with(OLD_RT);
@@ -336,6 +360,9 @@ fn slow_server_times_out_within_budget() {
 
 #[test]
 fn keychain_write_failure_fails_closed_and_prints_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let p = write_cache(d.path(), OLD_AT, NOW - 10);
     let store = MemoryStore::with(OLD_RT);
@@ -371,6 +398,9 @@ fn loose_or_odd_cache_is_refused_without_refreshing() {
 
 #[test]
 fn concurrent_prints_refresh_once() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     // Two Goose sessions at expiry must not both spend a rotating refresh
     // token: the second waits on the lock, then finds the fresh cache.
     let d = tempfile::tempdir().unwrap();
@@ -393,6 +423,9 @@ fn concurrent_prints_refresh_once() {
 
 #[test]
 fn refresh_grant_sends_only_refresh_token_and_client_id() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = idp(200, refreshed(true));
     // Spend the discovery slot so the next request is the token call.
     let _ =
@@ -418,6 +451,9 @@ fn refresh_grant_sends_only_refresh_token_and_client_id() {
 
 #[test]
 fn refresh_grant_maps_invalid_grant_to_rejected() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, _| {
         (
             400,

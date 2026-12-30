@@ -262,6 +262,9 @@ fn run_password(
 
 #[test]
 fn password_success_writes_guidance_only_to_stderr() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, signed_in_probe, unused_login);
     let (ok, stderr, server, seen) = run_password(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -281,6 +284,9 @@ fn password_success_writes_guidance_only_to_stderr() {
 
 #[test]
 fn password_opener_failure_prints_fallback_url() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(true, signed_in_probe, unused_login);
     let (ok, stderr, server, seen) = run_password(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -301,6 +307,9 @@ fn password_opener_failure_prints_fallback_url() {
 
 #[test]
 fn password_signed_in_probe_redirects_to_password_change_without_token_exchange() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, signed_in_probe, unused_login);
     let (ok, stderr, server, seen) = run_password(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -331,6 +340,9 @@ fn password_signed_in_probe_redirects_to_password_change_without_token_exchange(
 
 #[test]
 fn password_logged_out_probe_signs_in_then_redirects_without_token_exchange() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, login_required_probe, login_code);
     let (ok, stderr, server, seen) = run_password(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -394,6 +406,9 @@ fn forged_login(_state: &str) -> String {
 
 #[test]
 fn password_invalid_probe_state_is_rejected() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, forged_probe, unused_login);
     let (ok, stderr, server, seen) = run_password(&opener, common::fast_login_limits());
     assert!(!ok, "{stderr}");
@@ -414,6 +429,9 @@ fn password_invalid_probe_state_is_rejected() {
 
 #[test]
 fn password_invalid_login_state_is_rejected() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, login_required_probe, forged_login);
     let (ok, stderr, server, seen) = run_password(&opener, common::fast_login_limits());
     assert!(!ok, "{stderr}");

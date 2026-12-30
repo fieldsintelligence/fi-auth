@@ -134,6 +134,9 @@ fn form_get(r: &Recorded, k: &str) -> Option<String> {
 
 #[test]
 fn login_saves_access_token_and_id_token_to_file_and_refresh_token_only_to_keychain() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("fi-auth").join("token.json");
     let store = MemoryStore::default();
@@ -170,6 +173,9 @@ fn login_saves_access_token_and_id_token_to_file_and_refresh_token_only_to_keych
 /// token endpoint, so a code redeemed without that verifier is useless.
 #[test]
 fn login_challenge_is_s256_of_the_verifier_sent() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
     let run = login(idp(WITH_RT), &dir.path().join("t.json"), &store);
@@ -188,6 +194,9 @@ fn login_challenge_is_s256_of_the_verifier_sent() {
 /// `FIELDS_OIDC_SCOPE` cannot leak into this test or out of it.
 #[test]
 fn default_login_authorize_request_sends_tenant_id() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let loaded = fi_auth::config::load(|_| None, None).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::default();
@@ -216,6 +225,9 @@ fn default_login_authorize_request_sends_tenant_id() {
 
 #[test]
 fn login_without_refresh_token_clears_a_stale_entry() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::with("synthetic-stale-rt");
     let run = login(idp(WITHOUT_RT), &dir.path().join("t.json"), &store);
@@ -227,6 +239,9 @@ fn login_without_refresh_token_clears_a_stale_entry() {
 /// token cache must not be written.
 #[test]
 fn login_with_keychain_down_does_not_keep_an_issued_refresh_token() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = idp(WITH_RT);
     let cfg = OidcConfig {
         issuer: format!("{}/application/o/fields/", server.base),
@@ -279,6 +294,9 @@ fn login_with_keychain_down_does_not_keep_an_issued_refresh_token() {
 
 #[test]
 fn login_with_forged_state_writes_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, base| {
         (
             200,
@@ -325,6 +343,9 @@ fn login_with_forged_state_writes_nothing() {
 
 #[test]
 fn login_fails_closed_when_discovery_lacks_s256() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, base| {
         (
             200,
@@ -405,6 +426,9 @@ fn opener_urls(opener: &RecordingOpener) -> Vec<String> {
 /// opener succeeds, that link is not printed.
 #[test]
 fn login_opens_the_start_url_once_and_does_not_print_it() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
     let server = idp(WITH_RT);
@@ -471,6 +495,9 @@ fn login_opens_the_start_url_once_and_does_not_print_it() {
 
 #[test]
 fn login_prints_the_start_url_when_the_opener_fails_and_still_completes() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
     let server = idp(WITH_RT);
@@ -595,6 +622,9 @@ fn run_fresh_login(
 /// does not send `prompt`.
 #[test]
 fn login_fresh_probe_login_required_redirects_without_prompt() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("fresh-logged-out.json");
     let store = MemoryStore::default();
@@ -646,6 +676,9 @@ fn login_fresh_probe_login_required_redirects_without_prompt() {
 
 #[test]
 fn login_fresh_probe_code_is_discarded_and_final_hop_uses_prompt_login() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("fresh-live-session.json");
     let store = MemoryStore::default();
@@ -683,6 +716,9 @@ fn login_fresh_probe_code_is_discarded_and_final_hop_uses_prompt_login() {
 
 #[test]
 fn login_fresh_mismatched_probe_state_fails_closed() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, base| {
         (
             200,
@@ -739,6 +775,9 @@ fn login_fresh_mismatched_probe_state_fails_closed() {
 /// The command wrapper `main` calls must pass the `--fresh` flag through.
 #[test]
 fn login_fresh_command_wrapper_uses_the_probe() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let server = idp(WITH_RT);
     let cfg = OidcConfig {

@@ -2,6 +2,8 @@
 //!
 //! Local listeners only. The guard resolver is a fake: first lookup is the
 //! approved fake-IP address, later lookups are loopback. Synthetic values.
+mod common;
+
 use fi_auth::config::OidcConfig;
 use fi_auth::preflight::{Connector, Resolver};
 use fi_auth::print::{run_print_with, REFRESH_BUDGET};
@@ -30,14 +32,8 @@ fn ip(s: &str) -> IpAddr {
     s.parse().unwrap()
 }
 
-fn ensure_approved_bind() {
-    let addr = SocketAddr::new(ip(APPROVED), 0);
-    if TcpListener::bind(addr).is_ok() {
-        return;
-    }
-    panic!(
-        "cannot bind {APPROVED}: assign that fake-IP DNS address on loopback before running this test"
-    );
+fn ensure_approved_bind() -> bool {
+    common::fake_ip_dns_ready()
 }
 
 /// First lookup of each host is the approved address. Every later lookup
@@ -251,7 +247,9 @@ fn rebound_hits(taps: &[Tap]) -> usize {
 /// must not steer either connection to loopback.
 #[test]
 fn separate_token_host_is_guarded_and_pinned_against_rebinding() {
-    ensure_approved_bind();
+    if !ensure_approved_bind() {
+        return;
+    }
 
     let issuer_approved = {
         let l = TcpListener::bind(SocketAddr::new(ip(APPROVED), 0)).unwrap();
@@ -336,7 +334,9 @@ fn separate_token_host_is_guarded_and_pinned_against_rebinding() {
 /// checked, not a later loopback answer.
 #[test]
 fn rebinding_resolver_cannot_redirect_refresh_to_loopback() {
-    ensure_approved_bind();
+    if !ensure_approved_bind() {
+        return;
+    }
 
     let port = {
         let l = TcpListener::bind(SocketAddr::new(ip(APPROVED), 0)).unwrap();

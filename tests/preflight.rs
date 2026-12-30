@@ -745,6 +745,9 @@ fn login_command_prints_one_preflight_line() {
 
 #[test]
 fn login_preflights_a_different_token_host_after_discovery() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = common::MockServer::start(1, |method, target, base| {
         let issuer = format!("{base}/application/o/fields/");
         let body = serde_json::json!({

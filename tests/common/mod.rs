@@ -15,12 +15,61 @@ use std::time::Duration;
 /// so a pinned HTTP client can reach them without leaving the machine.
 pub const FAKE_IP_DNS: &str = "198.18.128.7";
 
+/// Whether pinned-network tests can bind [`FAKE_IP_DNS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinnedNetwork {
+    Ready,
+    Skip,
+    Panic,
+}
+
+/// Decide skip versus panic from bind success and `CI`.
+///
+/// `CI` unset or empty skips. Any non-empty `CI` panics so coverage cannot
+/// disappear in CI.
+pub fn pinned_network_decision(can_bind: bool, ci: Option<&str>) -> PinnedNetwork {
+    if can_bind {
+        return PinnedNetwork::Ready;
+    }
+    match ci {
+        Some(value) if !value.is_empty() => PinnedNetwork::Panic,
+        _ => PinnedNetwork::Skip,
+    }
+}
+
+fn can_bind_fake_ip() -> bool {
+    let addr = SocketAddr::new(FAKE_IP_DNS.parse().unwrap(), 0);
+    TcpListener::bind(addr).is_ok()
+}
+
+/// True when pinned-network tests can run.
+///
+/// Locally, a missing `198.18.128.7` prints one line and returns false so
+/// the test can return early. In CI, a missing address panics.
+pub fn fake_ip_dns_ready() -> bool {
+    match pinned_network_decision(can_bind_fake_ip(), std::env::var("CI").ok().as_deref()) {
+        PinnedNetwork::Ready => true,
+        PinnedNetwork::Skip => {
+            static NOTE: std::sync::Once = std::sync::Once::new();
+            NOTE.call_once(|| {
+                eprintln!(
+                    "pinned-network tests skipped: assign 198.18.128.7 on loopback to enable them (Linux: sudo ip addr add 198.18.128.7/32 dev lo; macOS: sudo ifconfig lo0 alias 198.18.128.7; Windows: netsh interface ipv4 add address \"Loopback Pseudo-Interface 1\" 198.18.128.7 255.255.255.255)"
+                );
+            });
+            false
+        }
+        PinnedNetwork::Panic => {
+            panic!("cannot bind {FAKE_IP_DNS}: assign that fake-IP DNS address on loopback");
+        }
+    }
+}
+
 /// Bind the fake-IP DNS address, or panic with the setup the tests need.
 pub fn ensure_fake_ip_dns() {
-    let addr = SocketAddr::new(FAKE_IP_DNS.parse().unwrap(), 0);
-    TcpListener::bind(addr).unwrap_or_else(|e| {
-        panic!("cannot bind {FAKE_IP_DNS}: {e}; assign that fake-IP DNS address on loopback")
-    });
+    if fake_ip_dns_ready() {
+        return;
+    }
+    panic!("cannot bind {FAKE_IP_DNS}: assign that fake-IP DNS address on loopback");
 }
 
 fn bind_fake_ip(port: u16) -> TcpListener {

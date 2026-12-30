@@ -147,6 +147,9 @@ fn assert_unstored(run: &CommandRun, cache: &Path, store: &MemoryStore) {
 
 #[test]
 fn headless_authorize_scope_omits_offline_access_even_when_configured() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
     let store = MemoryStore::default();
@@ -185,6 +188,9 @@ fn headless_authorize_scope_omits_offline_access_even_when_configured() {
 
 #[test]
 fn headless_refresh_token_is_not_stored_and_cache_is_not_written() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
     let store = MemoryStore::default();
@@ -200,6 +206,9 @@ fn headless_refresh_token_is_not_stored_and_cache_is_not_written() {
 
 #[test]
 fn probe_true_requests_offline_access_and_stores_the_refresh_token() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
     let store = MemoryStore::default();
@@ -227,6 +236,9 @@ fn probe_true_requests_offline_access_and_stores_the_refresh_token() {
 
 #[test]
 fn refresh_token_is_not_stored_when_set_fails() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("t.json");
     let store = MemoryStore::default();

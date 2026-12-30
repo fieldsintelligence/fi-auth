@@ -247,6 +247,9 @@ fn login_accepts(cache: &Path) {
 
 #[test]
 fn symlinked_home_ancestor_is_accepted_by_login_and_preflight() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let login_base = tempfile::tempdir().unwrap();
     let login_cache = atomic_home(login_base.path());
     login_accepts(&login_cache);
@@ -274,6 +277,9 @@ fn symlinked_home_ancestor_is_accepted_by_login_and_preflight() {
 
 #[test]
 fn symlinked_ancestor_with_group_writable_target_is_refused() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let base = tempfile::tempdir().unwrap();
     mkdir(&base.path().join("var"), 0o755);
     let real = base.path().join("var/home");
@@ -300,6 +306,9 @@ fn symlinked_ancestor_with_group_writable_target_is_refused() {
 
 #[test]
 fn symlink_at_the_final_cache_directory_is_refused() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let base = tempfile::tempdir().unwrap();
     let real = base.path().join("real");
     mkdir(&real, 0o755);
@@ -365,6 +374,9 @@ fn root_owned_sticky_ancestor_is_accepted() {
 
 #[test]
 fn world_writable_ancestor_without_sticky_bit_is_refused() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let base = tempfile::tempdir().unwrap();
     let loose = base.path().join("loose");
     mkdir(&loose, 0o777);

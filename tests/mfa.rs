@@ -259,6 +259,9 @@ fn run_mfa(opener: &DrivingOpener, limits: Limits) -> (bool, String, MockServer,
 
 #[test]
 fn mfa_register_success_writes_guidance_only_to_stderr() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, signed_in_probe, unused_login);
     let (ok, stderr, server, seen) = run_mfa(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -279,6 +282,9 @@ fn mfa_register_success_writes_guidance_only_to_stderr() {
 
 #[test]
 fn mfa_register_opener_failure_prints_fallback_url() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(true, signed_in_probe, unused_login);
     let (ok, stderr, server, seen) = run_mfa(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -321,6 +327,9 @@ fn mfa_register_preflight_failure_exits_nonzero_without_browser() {
 
 #[test]
 fn mfa_signed_in_probe_redirects_to_webauthn_setup_without_token_exchange() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, signed_in_probe, unused_login);
     let (ok, stderr, server, seen) = run_mfa(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -351,6 +360,9 @@ fn mfa_signed_in_probe_redirects_to_webauthn_setup_without_token_exchange() {
 
 #[test]
 fn mfa_logged_out_probe_signs_in_then_redirects_without_token_exchange() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, login_required_probe, login_code);
     let (ok, stderr, server, seen) = run_mfa(&opener, login_limits());
     assert!(ok, "{stderr}");
@@ -414,6 +426,9 @@ fn forged_login(_state: &str) -> String {
 
 #[test]
 fn mfa_invalid_probe_state_is_rejected() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, forged_probe, unused_login);
     let (ok, stderr, server, seen) = run_mfa(&opener, common::fast_login_limits());
     assert!(!ok, "{stderr}");
@@ -434,6 +449,9 @@ fn mfa_invalid_probe_state_is_rejected() {
 
 #[test]
 fn mfa_invalid_login_state_is_rejected() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let opener = DrivingOpener::new(false, login_required_probe, forged_login);
     let (ok, stderr, server, seen) = run_mfa(&opener, common::fast_login_limits());
     assert!(!ok, "{stderr}");

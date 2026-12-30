@@ -162,6 +162,9 @@ fn assert_nothing_issued(run: &Ran) {
 
 #[test]
 fn login_relative_cache_override_issues_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let home = tempfile::tempdir().unwrap();
     for value in ["rel.json", ""] {
         let server = MockServer::start_idle(route(token_body()));
@@ -203,6 +206,9 @@ fn login_relative_cache_override_issues_nothing() {
 
 #[test]
 fn directory_cache_path_is_refused_before_any_request() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("token-dir");
     std::fs::create_dir(&cache).unwrap();
@@ -223,6 +229,9 @@ fn directory_cache_path_is_refused_before_any_request() {
 
 #[test]
 fn uncreatable_parent_is_refused_before_any_request() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let parent = dir.path().join("not-a-directory");
     std::fs::write(&parent, b"not-a-directory").unwrap();
@@ -242,6 +251,9 @@ fn uncreatable_parent_is_refused_before_any_request() {
 
 #[test]
 fn pre_existing_private_parent_is_not_chmodded() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let parent = dir.path().join("cache");
     std::fs::create_dir(&parent).unwrap();
@@ -291,6 +303,9 @@ fn pre_existing_private_parent_is_not_chmodded() {
 
 #[test]
 fn symlink_parent_is_refused_and_its_target_is_not_chmodded() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let real = dir.path().join("real");
     std::fs::create_dir(&real).unwrap();
@@ -315,6 +330,9 @@ fn symlink_parent_is_refused_and_its_target_is_not_chmodded() {
 
 #[test]
 fn group_writable_parent_is_refused_without_chmod() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let parent = dir.path().join("loose");
     std::fs::create_dir(&parent).unwrap();
@@ -337,6 +355,9 @@ fn group_writable_parent_is_refused_without_chmod() {
 
 #[test]
 fn symlink_cache_path_does_not_follow_into_the_sentinel() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let sentinel = dir.path().join("sentinel");
     std::fs::write(&sentinel, b"sentinel-bytes").unwrap();

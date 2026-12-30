@@ -76,6 +76,9 @@ fn discovery_fails_closed_on_issuer_mismatch_or_bad_endpoints() {
 
 #[test]
 fn fetch_discovery_uses_mock_doc_with_endpoints_outside_issuer_path() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, target, base| {
         assert_eq!(
             target,
@@ -105,6 +108,9 @@ fn fetch_discovery_uses_mock_doc_with_endpoints_outside_issuer_path() {
 
 #[test]
 fn fetch_discovery_fails_closed_on_http_error() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, _| (500, "text/plain", "boom".into()));
     let issuer = format!("{}/application/o/fields/", server.base);
     assert!(fetch_discovery(&http_client().unwrap(), &issuer).is_err());
@@ -222,6 +228,9 @@ fn token_ok() -> String {
 /// and never a secret or basic auth.
 #[test]
 fn token_exchange_always_sends_code_verifier() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |method, target, _| {
         assert_eq!(method, "POST");
         assert_eq!(target, "/application/o/token/");
@@ -307,6 +316,9 @@ fn token_exchange_refuses_missing_or_invalid_verifier() {
 
 #[test]
 fn token_exchange_error_does_not_leak_code_or_verifier() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, _| {
         (
             400,
@@ -333,6 +345,9 @@ fn token_exchange_error_does_not_leak_code_or_verifier() {
 
 #[test]
 fn token_exchange_does_not_follow_redirects() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let server = MockServer::start(1, |_, _, base| {
         (302, "text/plain", format!("see {base}/elsewhere"))
     });

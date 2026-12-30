@@ -218,6 +218,9 @@ fn good_query(state: &str) -> String {
 
 #[test]
 fn successful_login_leaks_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let o = run(200, tokens_body(), good_query, true, 2);
     assert!(o.ok, "{}", o.stderr);
     assert!(
@@ -235,6 +238,9 @@ fn successful_login_leaks_nothing() {
 
 #[test]
 fn token_error_leaks_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let body =
         format!(r#"{{"error":"invalid_grant","error_description":"code {CODE} already used"}}"#);
     let o = run(400, body, good_query, true, 2);
@@ -244,6 +250,9 @@ fn token_error_leaks_nothing() {
 
 #[test]
 fn forged_state_leaks_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     fn forged(_: &str) -> String {
         format!("code={CODE}&state=synthetic-forged-state")
     }
@@ -268,6 +277,9 @@ fn forged_state_leaks_nothing() {
 
 #[test]
 fn idp_error_param_leaks_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     fn denied(state: &str) -> String {
         format!("error=access_denied&error_description=synthetic&state={state}")
     }
@@ -279,6 +291,9 @@ fn idp_error_param_leaks_nothing() {
 
 #[test]
 fn discovery_failure_leaks_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let o = run(200, tokens_body(), good_query, false, 1);
     assert!(!o.ok);
     assert_clean(&o);
@@ -298,6 +313,9 @@ fn callback_params_debug_is_redacted() {
 
 #[test]
 fn login_without_refresh_token_warns_and_leaks_nothing() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let body = serde_json::json!({
         "access_token": AT, "token_type": "Bearer", "expires_in": 3600
     })

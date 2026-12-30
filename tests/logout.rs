@@ -242,6 +242,9 @@ fn revoke_posts(out: &Out) -> Vec<&common::Recorded> {
 
 #[test]
 fn logout_revoke_success_opens_end_session_and_deletes_local_state() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
     let store = MemoryStore::with(RT);
@@ -305,6 +308,9 @@ fn logout_revoke_success_opens_end_session_and_deletes_local_state() {
 
 #[test]
 fn logout_without_id_token_still_opens_end_session_with_client_id() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), false);
     let store = MemoryStore::with(RT);
@@ -330,6 +336,9 @@ fn logout_without_id_token_still_opens_end_session_with_client_id() {
 
 #[test]
 fn logout_printed_end_session_url_omits_id_token_hint() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
     let store = MemoryStore::with(RT);
@@ -425,16 +434,25 @@ fn logout_revoke_status(status: u16) {
 
 #[test]
 fn logout_revoke_4xx_deletes_local_state_and_warns() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     logout_revoke_status(400);
 }
 
 #[test]
 fn logout_revoke_5xx_deletes_local_state_and_warns() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     logout_revoke_status(503);
 }
 
 #[test]
 fn logout_revoke_network_failure_deletes_local_state_and_warns() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
     let store = MemoryStore::with(RT);
@@ -472,6 +490,9 @@ fn logout_revoke_network_failure_deletes_local_state_and_warns() {
 
 #[test]
 fn logout_missing_revocation_endpoint_warns_and_still_ends_the_browser_session() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
     let store = MemoryStore::with(RT);
@@ -496,6 +517,9 @@ fn logout_missing_revocation_endpoint_warns_and_still_ends_the_browser_session()
 
 #[test]
 fn logout_local_only_skips_remote_calls() {
+    if !common::fake_ip_dns_ready() {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let cache = cache_file(dir.path(), true);
     let store = MemoryStore::with(RT);
