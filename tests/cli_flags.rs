@@ -3,7 +3,67 @@
 //! Acceptance checks fail closed on a bad cache path or a non-Authentik
 //! issuer so they do not open a browser or talk to a real identity provider.
 
+use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+/// Linux returns ETXTBSY when a binary is executed while any process still
+/// holds a write fd on it. A sibling test can fork while this file is being
+/// copied and inherit that fd until the child execs. Serialize copy and
+/// spawn in this test binary, close the copy before any spawn, and retry
+/// the brief window where another child has not exec'd yet.
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+fn spawn_lock() -> MutexGuard<'static, ()> {
+    SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn executable_file_busy(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::ExecutableFileBusy {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        err.raw_os_error() == Some(26)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn command_output(cmd: &mut Command) -> Output {
+    let _guard = spawn_lock();
+    command_output_locked(cmd)
+}
+
+fn command_output_locked(cmd: &mut Command) -> Output {
+    let mut delay = Duration::from_millis(5);
+    for attempt in 0..8 {
+        match cmd.output() {
+            Ok(out) => return out,
+            Err(err) if executable_file_busy(&err) && attempt + 1 < 8 => {
+                std::thread::sleep(delay);
+                delay = delay.saturating_mul(2).min(Duration::from_millis(40));
+            }
+            Err(err) => panic!("failed to spawn {cmd:?}: {err}"),
+        }
+    }
+    unreachable!("spawn retry loop returns or panics")
+}
+
+fn copy_executable(src: &Path, dest: &Path) {
+    let bytes = std::fs::read(src).unwrap();
+    {
+        let mut file = std::fs::File::create(dest).unwrap();
+        file.write_all(&bytes).unwrap();
+        file.sync_all().unwrap();
+    }
+}
 
 fn bin() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fi-auth"));
@@ -18,7 +78,8 @@ fn bin() -> Command {
 }
 
 fn run(args: &[&str]) -> Output {
-    bin().args(args).output().unwrap()
+    let mut cmd = bin();
+    command_output(cmd.args(args))
 }
 
 fn assert_usage(args: &[&str]) {
@@ -31,17 +92,16 @@ fn assert_usage(args: &[&str]) {
 
 fn assert_accepted_login(args: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin()
-        .args(args)
+    let mut cmd = bin();
+    cmd.args(args)
         .env("HOME", dir.path())
         .env("FI_AUTH_CACHE", "rel.json")
         .env(
             "FIELDS_OIDC_ISSUER",
             "https://fi-auth-test.invalid/application/o/fi-auth/",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
-        .output()
-        .unwrap();
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test");
+    let out = command_output(&mut cmd);
     assert_ne!(out.status.code(), Some(2), "{args:?}");
     assert!(!out.status.success(), "{args:?}");
     assert!(out.stdout.is_empty(), "{args:?}");
@@ -55,17 +115,16 @@ fn assert_accepted_login(args: &[&str]) {
 
 fn assert_accepted_logout(args: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin()
-        .args(args)
+    let mut cmd = bin();
+    cmd.args(args)
         .env("HOME", dir.path())
         .env("FI_AUTH_CACHE", "rel.json")
         .env(
             "FIELDS_OIDC_ISSUER",
             "https://fi-auth-test.invalid/application/o/fi-auth/",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
-        .output()
-        .unwrap();
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test");
+    let out = command_output(&mut cmd);
     assert_ne!(out.status.code(), Some(2), "{args:?}");
     assert!(!out.status.success(), "{args:?}");
     assert!(out.stdout.is_empty(), "{args:?}");
@@ -79,16 +138,15 @@ fn assert_accepted_logout(args: &[&str]) {
 
 fn assert_accepted_self_service(args: &[&str], missing: &str) {
     let dir = tempfile::tempdir().unwrap();
-    let out = bin()
-        .args(args)
+    let mut cmd = bin();
+    cmd.args(args)
         .env("HOME", dir.path())
         .env(
             "FIELDS_OIDC_ISSUER",
             "https://login.microsoftonline.com/tenant/v2.0",
         )
-        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test")
-        .output()
-        .unwrap();
+        .env("FIELDS_OIDC_CLIENT_ID", "fi-auth-test");
+    let out = command_output(&mut cmd);
     assert_ne!(out.status.code(), Some(2), "{args:?}");
     assert!(!out.status.success(), "{args:?}");
     assert!(out.stdout.is_empty(), "{args:?}");
@@ -210,7 +268,8 @@ fn upgrade_flag_is_accepted_and_force_is_an_upgrade_modifier() {
     } else {
         "fi-auth"
     });
-    std::fs::copy(env!("CARGO_BIN_EXE_fi-auth"), &dest).unwrap();
+    let _guard = spawn_lock();
+    copy_executable(Path::new(env!("CARGO_BIN_EXE_fi-auth")), &dest);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -227,14 +286,13 @@ fn upgrade_flag_is_accepted_and_force_is_an_upgrade_modifier() {
         &["--allow-downgrade", "--upgrade"],
         &["--upgrade", "--force", "--allow-downgrade"],
     ] {
-        let out = std::process::Command::new(&dest)
-            .args(args)
+        let mut cmd = std::process::Command::new(&dest);
+        cmd.args(args)
             .env_clear()
             .env("CARGO_HOME", &cargo_home)
             .env("HOME", dir.path())
-            .env("USERPROFILE", dir.path())
-            .output()
-            .unwrap();
+            .env("USERPROFILE", dir.path());
+        let out = command_output_locked(&mut cmd);
         assert_ne!(out.status.code(), Some(2), "{args:?}");
         assert!(!out.status.success(), "{args:?}");
         assert!(out.stdout.is_empty(), "{args:?}");
