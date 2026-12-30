@@ -17,6 +17,9 @@
 #   FI_AUTH_OS, FI_AUTH_ARCH, FI_AUTH_LONG_BIT, FI_AUTH_DOWNLOAD_BASE,
 #   FI_AUTH_LATEST_URL
 #   FI_AUTH_INSTALL_LIB=1  Source this file without running the installer.
+#   FI_AUTH_ARCHIVE, FI_AUTH_SUMS  Local archive and SHA256SUMS.txt from
+#                         --upgrade. When set, the installer re-checks the
+#                         checksum and does not download the archive again.
 
 set -eu
 
@@ -168,7 +171,7 @@ parse_tag_from_url() {
 resolve_latest_tag() {
 	need_cmd curl
 	latest_url=${FI_AUTH_LATEST_URL:-$DEFAULT_LATEST_URL}
-	effective=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$latest_url") || die "could not resolve the latest release from $latest_url"
+	effective=$(curl -fsSL --connect-timeout 10 --max-time 120 -o /dev/null -w '%{url_effective}' "$latest_url") || die "could not resolve the latest release from $latest_url"
 	parse_tag_from_url "$effective"
 }
 
@@ -198,7 +201,7 @@ download() {
 	url=$1
 	dest=$2
 	need_cmd curl
-	if ! curl -fsSL -o "$dest" "$url"; then
+	if ! curl -fsSL --connect-timeout 10 --max-time 120 --max-filesize 33554432 -o "$dest" "$url"; then
 		die "download failed: $url"
 	fi
 	if [ ! -f "$dest" ]; then
@@ -495,8 +498,12 @@ print_next_steps() {
 install_binary() {
 	src=$1
 	dest_dir=$2
-	mkdir -p "$dest_dir"
-	chmod 0755 "$dest_dir"
+	if [ -d "$dest_dir" ]; then
+		mkdir -p "$dest_dir"
+	else
+		mkdir -p "$dest_dir"
+		chmod 0755 "$dest_dir"
+	fi
 	install_tmp=$(mktemp "$dest_dir/.fi-auth.XXXXXX")
 	cp "$src" "$install_tmp"
 	chmod 0755 "$install_tmp"
@@ -536,8 +543,22 @@ main() {
 	install_dir=${FI_AUTH_INSTALL_DIR:-$HOME/.local/bin}
 
 	workdir=$(mktemp -d)
-	download "$base/$tag/$archive" "$workdir/$archive"
-	download "$base/$tag/SHA256SUMS.txt" "$workdir/SHA256SUMS.txt"
+	if [ -n "${FI_AUTH_ARCHIVE:-}" ]; then
+		if [ -z "${FI_AUTH_SUMS:-}" ]; then
+			die "FI_AUTH_ARCHIVE requires FI_AUTH_SUMS"
+		fi
+		if [ ! -f "$FI_AUTH_ARCHIVE" ]; then
+			die "FI_AUTH_ARCHIVE is missing"
+		fi
+		if [ ! -f "$FI_AUTH_SUMS" ]; then
+			die "FI_AUTH_SUMS is missing"
+		fi
+		cp "$FI_AUTH_ARCHIVE" "$workdir/$archive"
+		cp "$FI_AUTH_SUMS" "$workdir/SHA256SUMS.txt"
+	else
+		download "$base/$tag/$archive" "$workdir/$archive"
+		download "$base/$tag/SHA256SUMS.txt" "$workdir/SHA256SUMS.txt"
+	fi
 	verify_checksum "$workdir/$archive" "$workdir/SHA256SUMS.txt" "$archive"
 
 	mkdir -p "$workdir/extract"

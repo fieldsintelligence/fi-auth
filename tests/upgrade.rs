@@ -4,8 +4,10 @@
 //! and runner are fakes. Production URLs stay https-only.
 
 use fi_auth::upgrade::{
-    self, cargo_bin_dir, installer_url, is_cargo_install, parse_release_tag, require_https_url,
-    versions_match, UpgradeHost, INSTALL_PS1_URL, INSTALL_SH_URL, LATEST_RELEASE_URL,
+    self, allowed_upgrade_url, cargo_bin_dir, installer_url, is_cargo_install, parse_release_tag,
+    require_https_url, versions_match, UpgradeHost, DOWNLOAD_CONNECT_TIMEOUT_SECS,
+    DOWNLOAD_TOTAL_TIMEOUT_SECS, LATEST_RELEASE_URL, MAX_ARCHIVE_BYTES, MAX_ATTESTATION_BYTES,
+    MAX_INSTALLER_BYTES, MAX_SUMS_BYTES,
 };
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -25,8 +27,14 @@ struct FakeHost {
     ran_install_dir: RefCell<Option<PathBuf>>,
     ran_script: RefCell<Option<PathBuf>>,
     ran_tag: RefCell<Option<String>>,
+    ran_archive: RefCell<Option<PathBuf>>,
+    ran_sums: RefCell<Option<PathBuf>>,
     wrote_new_binary: Cell<bool>,
     old_binary_bytes: Vec<u8>,
+    attest_error: Option<String>,
+    verified_tag: RefCell<Option<String>>,
+    #[cfg(unix)]
+    fetch_dir_mode: Cell<Option<u32>>,
 }
 
 impl FakeHost {
@@ -48,8 +56,14 @@ impl FakeHost {
             ran_install_dir: RefCell::new(None),
             ran_script: RefCell::new(None),
             ran_tag: RefCell::new(None),
+            ran_archive: RefCell::new(None),
+            ran_sums: RefCell::new(None),
             wrote_new_binary: Cell::new(false),
             old_binary_bytes: b"old-binary".to_vec(),
+            attest_error: None,
+            verified_tag: RefCell::new(None),
+            #[cfg(unix)]
+            fetch_dir_mode: Cell::new(None),
         }
     }
 
@@ -91,8 +105,32 @@ impl UpgradeHost for FakeHost {
         self.latest.clone()
     }
 
+    fn verify_release(
+        &self,
+        tag: &str,
+        dest_dir: &Path,
+    ) -> Result<upgrade::VerifiedRelease, String> {
+        *self.verified_tag.borrow_mut() = Some(tag.to_string());
+        if let Some(err) = &self.attest_error {
+            return Err(err.clone());
+        }
+        let archive = dest_dir.join("fi-auth-archive");
+        let sums = dest_dir.join("SHA256SUMS.txt");
+        std::fs::write(&archive, b"archive").map_err(|e| e.to_string())?;
+        std::fs::write(&sums, b"sums").map_err(|e| e.to_string())?;
+        Ok(upgrade::VerifiedRelease { archive, sums })
+    }
+
     fn fetch_installer(&self, url: &str, dest: &Path) -> Result<(), String> {
         *self.fetched_url.borrow_mut() = Some(url.to_string());
+        #[cfg(unix)]
+        if let Some(dir) = dest.parent() {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(dir) {
+                self.fetch_dir_mode
+                    .set(Some(meta.permissions().mode() & 0o777));
+            }
+        }
         if let Some(err) = &self.fetch_error {
             return Err(err.clone());
         }
@@ -104,11 +142,19 @@ impl UpgradeHost for FakeHost {
         script: &Path,
         install_dir: &Path,
         version_tag: &str,
+        archive: &Path,
+        sums: &Path,
     ) -> Result<i32, String> {
         self.ran_installer.set(true);
         *self.ran_script.borrow_mut() = Some(script.to_path_buf());
         *self.ran_install_dir.borrow_mut() = Some(install_dir.to_path_buf());
         *self.ran_tag.borrow_mut() = Some(version_tag.to_string());
+        let kept_archive = self.exe.with_file_name("kept-archive");
+        let kept_sums = self.exe.with_file_name("kept-sums");
+        std::fs::copy(archive, &kept_archive).map_err(|e| e.to_string())?;
+        std::fs::copy(sums, &kept_sums).map_err(|e| e.to_string())?;
+        *self.ran_archive.borrow_mut() = Some(kept_archive);
+        *self.ran_sums.borrow_mut() = Some(kept_sums);
         if let Some(err) = &self.installer_error {
             return Err(err.clone());
         }
@@ -149,29 +195,131 @@ fn production_urls_are_https() {
         LATEST_RELEASE_URL,
         "https://github.com/fieldsintelligence/fi-auth/releases/latest"
     );
-    assert_eq!(
-        INSTALL_SH_URL,
-        "https://fieldsintelligence.com/install/fi-auth.sh"
-    );
-    assert_eq!(
-        INSTALL_PS1_URL,
-        "https://fieldsintelligence.com/install/fi-auth.ps1"
-    );
+    let url = installer_url("v0.5.0").unwrap();
+    assert!(url.starts_with("https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.0/"));
     assert!(require_https_url(LATEST_RELEASE_URL).is_ok());
-    assert!(require_https_url(INSTALL_SH_URL).is_ok());
-    assert!(require_https_url(INSTALL_PS1_URL).is_ok());
+    assert!(require_https_url(&url).is_ok());
     assert!(require_https_url("http://fieldsintelligence.com/install/fi-auth.sh").is_err());
     assert!(require_https_url("http://127.0.0.1/install/fi-auth.sh").is_err());
     assert!(require_https_url("file:///tmp/install.sh").is_err());
+    assert!(installer_url("main").is_err());
+    assert!(!url.contains("fieldsintelligence.com"));
+    assert!(!url.contains("/main/"));
 }
 
 #[test]
-fn installer_url_matches_the_platform() {
-    let url = installer_url();
+fn installer_url_matches_the_platform_and_resolved_tag() {
+    let url = installer_url("v0.5.1").unwrap();
     if cfg!(windows) {
-        assert_eq!(url, INSTALL_PS1_URL);
+        assert_eq!(
+            url,
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.1/install.ps1"
+        );
     } else {
-        assert_eq!(url, INSTALL_SH_URL);
+        assert_eq!(
+            url,
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.1/install.sh"
+        );
+    }
+}
+
+#[test]
+fn download_timeouts_and_size_caps_are_fixed() {
+    assert_eq!(DOWNLOAD_CONNECT_TIMEOUT_SECS, 10);
+    assert_eq!(DOWNLOAD_TOTAL_TIMEOUT_SECS, 120);
+    assert_eq!(MAX_INSTALLER_BYTES, 1024 * 1024);
+    assert_eq!(MAX_SUMS_BYTES, 256 * 1024);
+    assert_eq!(MAX_ARCHIVE_BYTES, 32 * 1024 * 1024);
+    assert_eq!(MAX_ATTESTATION_BYTES, 2 * 1024 * 1024);
+    let install_sh = std::fs::read_to_string("install.sh").unwrap();
+    assert!(install_sh.contains("--connect-timeout 10"), "{install_sh}");
+    assert!(install_sh.contains("--max-time 120"), "{install_sh}");
+    assert!(
+        install_sh.contains("--max-filesize 33554432"),
+        "{install_sh}"
+    );
+    let install_ps1 = std::fs::read_to_string("install.ps1").unwrap();
+    assert!(install_ps1.contains("FromSeconds(120)"), "{install_ps1}");
+    assert!(install_ps1.contains("33554432"), "{install_ps1}");
+}
+
+#[test]
+fn installer_child_clears_download_seams_and_receives_local_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join(if cfg!(windows) {
+        "probe.ps1"
+    } else {
+        "probe.sh"
+    });
+    let archive = dir.path().join("archive.bin");
+    let sums = dir.path().join("SHA256SUMS.txt");
+    std::fs::write(&archive, b"archive").unwrap();
+    std::fs::write(&sums, b"sums").unwrap();
+    if cfg!(windows) {
+        std::fs::write(
+            &script,
+            format!(
+                "if ($env:FI_AUTH_DOWNLOAD_BASE -or $env:FI_AUTH_LATEST_URL -or $env:FI_AUTH_INSTALL_LIB) {{ exit 3 }}\nif ($env:FI_AUTH_ARCHIVE -ne '{}') {{ exit 4 }}\nif ($env:FI_AUTH_SUMS -ne '{}') {{ exit 5 }}\nexit 0\n",
+                archive.display(),
+                sums.display()
+            ),
+        )
+        .unwrap();
+    } else {
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n[ -z \"${{FI_AUTH_DOWNLOAD_BASE+x}}\" ] || exit 3\n[ -z \"${{FI_AUTH_LATEST_URL+x}}\" ] || exit 4\n[ -z \"${{FI_AUTH_INSTALL_LIB+x}}\" ] || exit 5\n[ \"$FI_AUTH_ARCHIVE\" = '{}' ] || exit 6\n[ \"$FI_AUTH_SUMS\" = '{}' ] || exit 7\n",
+                archive.display(),
+                sums.display()
+            ),
+        )
+        .unwrap();
+    }
+    std::env::set_var("FI_AUTH_DOWNLOAD_BASE", "https://example.invalid/base");
+    std::env::set_var("FI_AUTH_LATEST_URL", "https://example.invalid/latest");
+    std::env::set_var("FI_AUTH_INSTALL_LIB", "1");
+    let code =
+        upgrade::run_installer_with_local_files(&script, dir.path(), "v0.5.1", &archive, &sums)
+            .unwrap();
+    std::env::remove_var("FI_AUTH_DOWNLOAD_BASE");
+    std::env::remove_var("FI_AUTH_LATEST_URL");
+    std::env::remove_var("FI_AUTH_INSTALL_LIB");
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn upgrade_passes_the_verified_local_archive_to_the_installer() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = FakeHost::outdated(dir.path());
+    let (code, _stdout, stderr) = run_upgrade(&host, false);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let archive = host.ran_archive.borrow().clone().expect("archive path");
+    let sums = host.ran_sums.borrow().clone().expect("sums path");
+    assert!(archive.is_file(), "{}", archive.display());
+    assert!(sums.is_file(), "{}", sums.display());
+}
+
+#[test]
+fn upgrade_download_hosts_are_allow_listed() {
+    for url in [
+        "https://github.com/fieldsintelligence/fi-auth/releases/latest",
+        "https://github.com/fieldsintelligence/fi-auth/releases/download/v0.5.0/SHA256SUMS.txt",
+        "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.0/install.sh",
+        "https://objects.githubusercontent.com/github-production-release-asset/1/2",
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1/2",
+    ] {
+        assert!(allowed_upgrade_url(url).is_ok(), "{url}");
+    }
+    for url in [
+        "https://github.com/other/fi-auth/releases/latest",
+        "https://raw.githubusercontent.com/other/fi-auth/v0.5.0/install.sh",
+        "https://fieldsintelligence.com/install/fi-auth.sh",
+        "https://example.com/install.sh",
+        "http://github.com/fieldsintelligence/fi-auth/releases/latest",
+        "https://api.github.com/repos/fieldsintelligence/fi-auth/attestations/sha256:00",
+    ] {
+        assert!(allowed_upgrade_url(url).is_err(), "{url}");
     }
 }
 
@@ -219,7 +367,13 @@ fn force_reinstalls_when_already_up_to_date() {
     let (code, stdout, stderr) = run_upgrade(&host, true);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(host.ran_installer.get());
-    assert_eq!(host.fetched_url.borrow().as_deref(), Some(installer_url()));
+    assert_eq!(
+        host.fetched_url.borrow().as_deref(),
+        Some(installer_url("v0.4.9").unwrap().as_str())
+    );
+    assert_eq!(host.verified_tag.borrow().as_deref(), Some("v0.4.9"));
+    #[cfg(unix)]
+    assert_eq!(host.fetch_dir_mode.get(), Some(0o700));
     assert!(
         stdout.contains("fi-auth 0.4.9 -> fi-auth 0.4.9"),
         "{stdout}"
@@ -477,6 +631,39 @@ fn unparseable_latest_tag_errors_and_leaves_the_binary() {
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
     assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn missing_or_mismatched_attestation_does_not_fetch_the_installer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::outdated(dir.path());
+    host.attest_error = Some("release attestation is missing or mismatched".into());
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr.contains("release attestation is missing or mismatched"),
+        "{stderr}"
+    );
+    assert_eq!(host.verified_tag.borrow().as_deref(), Some("v0.4.9"));
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), b"old-binary");
+}
+
+#[test]
+fn installed_version_must_equal_the_resolved_tag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::outdated(dir.path());
+    host.new_version_line = "fi-auth 0.4.8".into();
+    let (code, stdout, stderr) = run_upgrade(&host, false);
+    assert_ne!(code, 0);
+    assert!(host.ran_installer.get());
+    assert!(
+        stderr.contains("0.4.9") || stderr.contains("version"),
+        "{stderr}"
+    );
+    let _ = stdout;
 }
 
 #[test]

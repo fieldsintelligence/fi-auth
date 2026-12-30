@@ -1,6 +1,6 @@
 [package]
 name = "fi-auth"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Fields Intelligence OIDC login and short-lived access-token printing for Goose and the grok CLI."
@@ -17,6 +17,8 @@ exclude = [
     "tests/ci_workflow_lean.rs",
     "tests/toolchain_pin.rs",
     "tests/release_workflow.rs",
+    "tests/attest.rs",
+    "tests/fixtures/",
 ]
 
 [[bin]]

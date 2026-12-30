@@ -1,10 +1,11 @@
 # Builds precompiled fi-auth binaries for a release tag and attaches
 # them, with SHA256SUMS.txt, to the GitHub Release. After that GitHub
-# Release succeeds, publishes the crate to crates.io on v* tag pushes,
-# or on manual dispatch when publish_crate is true. Runs on v* tag
-# pushes and on manual dispatch (optionally naming the tag, to backfill
-# a release). Manual dispatch never publishes to crates.io unless
-# publish_crate is explicitly opted in.
+# Release succeeds, publishes the crate to crates.io on v* tag pushes
+# whose tag has no '-', or on manual dispatch when publish_crate is true
+# and the tag has no '-'. Tags containing '-' are GitHub pre-releases
+# and skip crates.io. Runs on v* tag pushes and on manual dispatch
+# (optionally naming the tag, to backfill a release). Manual dispatch
+# never publishes to crates.io unless publish_crate is explicitly opted in.
 name: release
 
 on:
@@ -240,6 +241,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -270,21 +273,35 @@ jobs:
           sha256sum fi-auth-"$TAG"-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Attest the archives and SHA256SUMS.txt
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            assets/fi-auth-${{ env.TAG }}-*
+            assets/SHA256SUMS.txt
+
       - name: Attach the archives to the GitHub Release
         run: |
           set -euo pipefail
           cd assets
+          prerelease=()
+          case "$TAG" in
+            *-*) prerelease=(--prerelease) ;;
+          esac
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" fi-auth-"$TAG"-* SHA256SUMS.txt --clobber
+            if [ "${#prerelease[@]}" -gt 0 ]; then
+              gh release edit "$TAG" --prerelease
+            fi
           else
-            gh release create "$TAG" fi-auth-"$TAG"-* SHA256SUMS.txt --verify-tag --generate-notes --title "$TAG"
+            gh release create "$TAG" fi-auth-"$TAG"-* SHA256SUMS.txt --verify-tag --generate-notes --title "$TAG" "${prerelease[@]}"
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name'
 
   publish-crate:
     name: publish-crate
     needs: [resolve-tag, publish-release]
-    if: github.event_name == 'push' || inputs.publish_crate == true
+    if: (github.event_name == 'push' || inputs.publish_crate == true) && !contains(needs.resolve-tag.outputs.tag, '-')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

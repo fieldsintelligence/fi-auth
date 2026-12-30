@@ -142,8 +142,8 @@ fn top_level_permissions_are_read_only() {
     );
 }
 
-/// PASS: `contents: write` appears only inside `publish-release`, and that
-/// job's permissions are exactly `contents: write`.
+/// PASS: `publish-release` may write release contents and attestations.
+/// No other job gets a write permission.
 #[test]
 fn contents_write_is_scoped_to_publish_release() {
     let wf = release();
@@ -152,8 +152,12 @@ fn contents_write_is_scoped_to_publish_release() {
     let job_perms = sig(&block_after(&publish_lines.join("\n"), 4, "permissions:"));
     assert_eq!(
         job_perms,
-        vec!["contents: write".to_string()],
-        "PASS needs publish-release permissions: contents: write"
+        vec![
+            "contents: write".to_string(),
+            "id-token: write".to_string(),
+            "attestations: write".to_string(),
+        ],
+        "PASS needs publish-release permissions for the release and its attestations"
     );
     for (name, lines) in &js {
         if name == "publish-release" {
@@ -164,14 +168,6 @@ fn contents_write_is_scoped_to_publish_release() {
             "PASS needs no write permission in job {name}"
         );
     }
-    let writes = wf
-        .lines()
-        .filter(|l| significant(l) && l.contains("write"))
-        .count();
-    assert_eq!(
-        writes, 1,
-        "PASS needs exactly one write permission, in publish-release"
-    );
 }
 
 /// PASS: every `uses:` is pinned to a 40-hex SHA; checkout uses the same
@@ -192,7 +188,10 @@ fn actions_are_pinned_and_limited_to_first_party() {
         assert!(
             matches!(
                 action,
-                "actions/checkout" | "actions/upload-artifact" | "actions/download-artifact"
+                "actions/checkout"
+                    | "actions/upload-artifact"
+                    | "actions/download-artifact"
+                    | "actions/attest-build-provenance"
             ),
             "PASS needs only first-party artifact and checkout actions; found {action}"
         );
@@ -206,6 +205,30 @@ fn actions_are_pinned_and_limited_to_first_party() {
     assert!(all
         .iter()
         .any(|u| u.starts_with("actions/download-artifact@")));
+    assert!(all.iter().any(|u| {
+        u == "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+    }));
+}
+
+/// PASS: publish-release attests every archive and SHA256SUMS.txt.
+#[test]
+fn release_assets_are_attested() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish = job(&js, "publish-release").join("\n");
+    assert!(
+        publish
+            .contains("actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"),
+        "PASS needs actions/attest-build-provenance pinned to v4.2.2"
+    );
+    assert!(
+        publish.contains("subject-path:"),
+        "PASS needs an attestation subject-path"
+    );
+    assert!(
+        publish.contains("SHA256SUMS.txt") && publish.contains("fi-auth-"),
+        "PASS needs attestations for the archives and SHA256SUMS.txt"
+    );
 }
 
 /// PASS: the build matrix names all six targets on the expected runners,
@@ -384,6 +407,32 @@ fn dispatch_publish_crate_defaults_to_false() {
     assert!(
         input.contains("required: false"),
         "PASS needs publish_crate required: false: {input}"
+    );
+}
+
+/// PASS: tags containing `-` are GitHub pre-releases and skip crates.io.
+#[test]
+fn hyphen_tags_skip_crates_io_and_are_prereleases() {
+    let wf = release();
+    let js = jobs(&wf);
+    let publish = job(&js, "publish-crate");
+    let gate = sig(publish)
+        .into_iter()
+        .find(|l| l.starts_with("if:"))
+        .unwrap_or_default();
+    assert!(
+        gate.contains("contains(needs.resolve-tag.outputs.tag, '-')")
+            || gate.contains("contains(needs.resolve-tag.outputs.tag, \"-\")"),
+        "PASS needs publish-crate to skip tags containing '-': {gate}"
+    );
+    assert!(
+        gate.contains('!') || gate.contains("!contains"),
+        "PASS needs the hyphen check to skip publish: {gate}"
+    );
+    let release_job = job(&js, "publish-release").join("\n");
+    assert!(
+        release_job.contains("--prerelease"),
+        "PASS needs hyphen tags to create a GitHub pre-release"
     );
 }
 
