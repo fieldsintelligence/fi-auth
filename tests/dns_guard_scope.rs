@@ -28,6 +28,9 @@ const OLD_AT: &str = "synthetic-old-access-token";
 const NEW_AT: &str = "synthetic-new-access-token";
 const OLD_RT: &str = "synthetic-old-refresh-token";
 const CLIENT_ID: &str = "synthetic-client";
+#[cfg(windows)]
+const BIN: &str = r"C:\Program Files\fi-auth\fi-auth.exe";
+#[cfg(not(windows))]
 const BIN: &str = "/opt/fi-auth/bin/fi-auth";
 
 fn ip(s: &str) -> IpAddr {
