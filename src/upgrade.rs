@@ -2,9 +2,10 @@
 //!
 //! `--upgrade` resolves the latest GitHub Release tag, skips the reinstall
 //! when this binary is already that version, refuses a downgrade unless
-//! `--force` is set, refuses cargo installs, and otherwise downloads the
-//! platform installer over HTTPS to a temp file and runs it with
-//! `FI_AUTH_INSTALL_DIR` set to this executable's directory.
+//! `--allow-downgrade` is set, refuses cargo installs, and otherwise
+//! downloads the platform installer over HTTPS to a temp file and runs it
+//! with `FI_AUTH_INSTALL_DIR` set to this executable's directory.
+//! `--force` reinstalls when the latest release is the same version or newer.
 //! Checksums stay the installer's job. Provider files and tokens are not
 //! touched. The address guard does not apply: this command sends no tokens.
 
@@ -174,15 +175,17 @@ pub fn cleanup_windows_old_exe() {
     }
 }
 
-/// Run `--upgrade`. `force` reinstalls even when the running version is latest
-/// or newer than the latest release.
+/// Run `--upgrade`. `force` reinstalls when the latest release is the same
+/// version or newer. `allow_downgrade` permits installing a lower latest
+/// release. `--force` does not imply `--allow-downgrade`.
 pub fn run(
     host: &dyn UpgradeHost,
     force: bool,
+    allow_downgrade: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> i32 {
-    match run_inner(host, force, stdout, stderr) {
+    match run_inner(host, force, allow_downgrade, stdout, stderr) {
         Ok(code) => code,
         Err(err) => {
             let _ = writeln!(stderr, "fi-auth: {err}");
@@ -194,6 +197,7 @@ pub fn run(
 fn run_inner(
     host: &dyn UpgradeHost,
     force: bool,
+    allow_downgrade: bool,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<i32, String> {
@@ -213,23 +217,21 @@ fn run_inner(
     let current = host.current_version();
     let latest = parse_semver(&latest_tag)?;
     let installed = parse_semver(current)?;
-    if !force {
-        match latest.cmp_precedence(&installed) {
-            std::cmp::Ordering::Less => {
-                let _ = writeln!(
-                    stderr,
-                    "latest {} is older than installed {}; use --force to downgrade",
-                    strip_v(&latest_tag),
-                    strip_v(current)
-                );
-                return Ok(1);
-            }
-            std::cmp::Ordering::Equal => {
-                let _ = writeln!(stdout, "fi-auth {current} is up to date");
-                return Ok(0);
-            }
-            std::cmp::Ordering::Greater => {}
+    match latest.cmp_precedence(&installed) {
+        std::cmp::Ordering::Less if !allow_downgrade => {
+            let _ = writeln!(
+                stderr,
+                "latest {} is older than installed {}; use --allow-downgrade to downgrade",
+                strip_v(&latest_tag),
+                strip_v(current)
+            );
+            return Ok(1);
         }
+        std::cmp::Ordering::Equal if !force => {
+            let _ = writeln!(stdout, "fi-auth {current} is up to date");
+            return Ok(0);
+        }
+        std::cmp::Ordering::Less | std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {}
     }
 
     let install_dir = exe

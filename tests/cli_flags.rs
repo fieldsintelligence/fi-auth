@@ -155,6 +155,8 @@ fn orphaned_modifiers_and_conflicting_primary_flags_are_rejected() {
         vec!["--logout", "--token"],
         vec!["--login", "--install", "goose"],
         vec!["--force"],
+        vec!["--allow-downgrade"],
+        vec!["--allow-downgrade", "--login"],
         vec!["--upgrade", "--token"],
         vec!["--upgrade", "--login"],
         vec!["--upgrade", "--install", "goose"],
@@ -221,6 +223,9 @@ fn upgrade_flag_is_accepted_and_force_is_an_upgrade_modifier() {
         &["--upgrade"][..],
         &["--upgrade", "--force"],
         &["--force", "--upgrade"],
+        &["--upgrade", "--allow-downgrade"],
+        &["--allow-downgrade", "--upgrade"],
+        &["--upgrade", "--force", "--allow-downgrade"],
     ] {
         let out = std::process::Command::new(&dest)
             .args(args)

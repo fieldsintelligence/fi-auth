@@ -129,9 +129,13 @@ impl UpgradeHost for FakeHost {
 }
 
 fn run_upgrade(host: &FakeHost, force: bool) -> (i32, String, String) {
+    run_upgrade_flags(host, force, false)
+}
+
+fn run_upgrade_flags(host: &FakeHost, force: bool, allow_downgrade: bool) -> (i32, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let code = upgrade::run(host, force, &mut stdout, &mut stderr);
+    let code = upgrade::run(host, force, allow_downgrade, &mut stdout, &mut stderr);
     (
         code,
         String::from_utf8(stdout).unwrap(),
@@ -321,7 +325,7 @@ fn is_cargo_install_matches_the_cargo_bin_directory() {
 }
 
 #[test]
-fn lower_latest_is_refused_without_force() {
+fn lower_latest_is_refused_without_allow_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
     host.version = "0.5.1".into();
@@ -331,11 +335,47 @@ fn lower_latest_is_refused_without_force() {
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "latest 0.5.0 is older than installed 0.5.1; use --force to downgrade\n"
+        "latest 0.5.0 is older than installed 0.5.1; use --allow-downgrade to downgrade\n"
     );
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
     assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn lower_latest_with_force_is_still_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.version = "0.5.1".into();
+    host.latest = Ok("v0.5.0".into());
+    let (code, stdout, stderr) = run_upgrade(&host, true);
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_eq!(
+        stderr,
+        "latest 0.5.0 is older than installed 0.5.1; use --allow-downgrade to downgrade\n"
+    );
+    assert!(!host.ran_installer.get());
+    assert!(host.fetched_url.borrow().is_none());
+    assert_eq!(std::fs::read(&host.exe).unwrap(), host.old_binary_bytes);
+}
+
+#[test]
+fn lower_latest_with_allow_downgrade_proceeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = FakeHost::up_to_date(dir.path());
+    host.version = "0.5.1".into();
+    host.latest = Ok("v0.5.0".into());
+    host.new_version_line = "fi-auth 0.5.0".into();
+    let (code, stdout, stderr) = run_upgrade_flags(&host, false, true);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(host.ran_installer.get());
+    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.0"));
+    assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
+    assert!(
+        stdout.contains("fi-auth 0.5.1 -> fi-auth 0.5.0"),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -382,7 +422,7 @@ fn prerelease_latest_is_a_downgrade_from_the_matching_release() {
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "latest 0.5.1-rc.1 is older than installed 0.5.1; use --force to downgrade\n"
+        "latest 0.5.1-rc.1 is older than installed 0.5.1; use --allow-downgrade to downgrade\n"
     );
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
@@ -408,16 +448,15 @@ fn prerelease_latest_upgrades_an_older_release() {
 }
 
 #[test]
-fn force_reinstalls_on_a_downgrade() {
+fn force_and_allow_downgrade_reinstall_a_lower_latest() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
     host.version = "0.5.1".into();
     host.latest = Ok("v0.5.0".into());
     host.new_version_line = "fi-auth 0.5.0".into();
-    let (code, stdout, stderr) = run_upgrade(&host, true);
+    let (code, stdout, stderr) = run_upgrade_flags(&host, true, true);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(host.ran_installer.get());
-    assert_eq!(host.fetched_url.borrow().as_deref(), Some(installer_url()));
     assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.0"));
     assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
     assert!(

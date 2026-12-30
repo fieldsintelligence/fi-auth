@@ -40,8 +40,9 @@ const USAGE: &str =
              to verify 2FA
   --upgrade  update this binary in place with the official installer.
              Skips the reinstall when already on the latest release.
-             Refuses a downgrade unless --force is set.
-             Refuses cargo installs. --force reinstalls anyway
+             Refuses a downgrade unless --allow-downgrade is set.
+             Refuses cargo installs. --force reinstalls the same
+             version or a newer one, and does not allow a downgrade
   --install grok
              merge the Fields Intelligence models and auth provider into
              ~/.grok/config.toml without clobbering other settings.
@@ -313,12 +314,13 @@ fn grok_build_install(bin_override: Option<&str>, set_default: bool) -> ExitCode
     }
 }
 
-fn upgrade(force: bool) -> ExitCode {
+fn upgrade(force: bool, allow_downgrade: bool) -> ExitCode {
     let mut stdout = std::io::stdout();
     let mut stderr = std::io::stderr();
     let code = fi_auth::upgrade::run(
         &fi_auth::upgrade::SystemHost,
         force,
+        allow_downgrade,
         &mut stdout,
         &mut stderr,
     );
@@ -389,6 +391,7 @@ fn dispatch(args: &[&str]) -> ExitCode {
     let mut install = false;
     let mut upgrade_flag = false;
     let mut force = false;
+    let mut allow_downgrade = false;
     let mut fresh = false;
     let mut local_only = false;
     let mut set_default = false;
@@ -434,6 +437,11 @@ fn dispatch(args: &[&str]) -> ExitCode {
             }
             "--force" => {
                 if !set_once(&mut force) {
+                    return usage_error();
+                }
+            }
+            "--allow-downgrade" => {
+                if !set_once(&mut allow_downgrade) {
                     return usage_error();
                 }
             }
@@ -498,6 +506,9 @@ fn dispatch(args: &[&str]) -> ExitCode {
     if force && !upgrade_flag {
         return usage_error();
     }
+    if allow_downgrade && !upgrade_flag {
+        return usage_error();
+    }
     if (bin.is_some() || set_default) && !install {
         return usage_error();
     }
@@ -521,7 +532,7 @@ fn dispatch(args: &[&str]) -> ExitCode {
         return mfa_register();
     }
     if upgrade_flag {
-        return upgrade(force);
+        return upgrade(force, allow_downgrade);
     }
 
     match target {
