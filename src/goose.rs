@@ -16,10 +16,16 @@ use std::path::{Path, PathBuf};
 
 /// Provider template. The same file `tests/provider_json.rs` reads.
 pub const PROVIDER_TEMPLATE: &str =
-    include_str!("../integrations/goose/custom_fields_gateway.json");
+    include_str!("../integrations/goose/custom_fields_intelligence_gateway.json");
 
 /// File name Goose loads from `custom_providers/`.
-pub const PROVIDER_FILE: &str = "custom_fields_gateway.json";
+pub const PROVIDER_FILE: &str = "custom_fields_intelligence_gateway.json";
+
+/// Previous provider file written by earlier `fi-auth --install goose` runs.
+pub const LEGACY_PROVIDER_FILE: &str = "custom_fields_gateway.json";
+
+/// Previous provider id written into [`LEGACY_PROVIDER_FILE`].
+pub const LEGACY_PROVIDER_NAME: &str = "custom_fields_gateway";
 
 fn absolute(v: Option<String>) -> Option<PathBuf> {
     v.map(PathBuf::from).filter(|p| p.is_absolute())
@@ -65,9 +71,80 @@ pub fn config_dir(env: impl Fn(&str) -> Option<String>) -> Result<PathBuf, Strin
     }
 }
 
-/// `<goose_config>/custom_providers/custom_fields_gateway.json`.
+/// `<goose_config>/custom_providers/custom_fields_intelligence_gateway.json`.
 pub fn provider_destination(goose_config: &Path) -> PathBuf {
     goose_config.join("custom_providers").join(PROVIDER_FILE)
+}
+
+/// `<goose_config>/custom_providers/` plus [`LEGACY_PROVIDER_FILE`].
+pub fn legacy_provider_destination(goose_config: &Path) -> PathBuf {
+    goose_config
+        .join("custom_providers")
+        .join(LEGACY_PROVIDER_FILE)
+}
+
+fn command_basename(command: &str) -> &str {
+    command.rsplit(['/', '\\']).next().unwrap_or(command)
+}
+
+/// True when `contents` is a provider file written by fi-auth: JSON with
+/// `name` equal to [`LEGACY_PROVIDER_NAME`], `auth.args` equal to
+/// `["--token"]`, and `auth.command` whose basename is `fi-auth` or
+/// `fi-auth.exe`.
+pub fn legacy_provider_owned_by_fi_auth(contents: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(contents) else {
+        return false;
+    };
+    if value.get("name").and_then(Value::as_str) != Some(LEGACY_PROVIDER_NAME) {
+        return false;
+    }
+    let Some(auth) = value.get("auth") else {
+        return false;
+    };
+    if auth.get("args") != Some(&serde_json::json!(["--token"])) {
+        return false;
+    }
+    let Some(command) = auth.get("command").and_then(Value::as_str) else {
+        return false;
+    };
+    matches!(command_basename(command), "fi-auth" | "fi-auth.exe")
+}
+
+/// After the new provider file is in place, remove [`LEGACY_PROVIDER_FILE`]
+/// from the same `custom_providers` directory when it is clearly fi-auth's.
+/// A file that fails the ownership checks is left in place and noted on
+/// `diag`. Missing files produce no note.
+fn cleanup_legacy_provider(goose_config: &Path, diag: &mut dyn Write) {
+    let legacy = legacy_provider_destination(goose_config);
+    if !legacy.exists() {
+        return;
+    }
+    let owned = std::fs::read_to_string(&legacy)
+        .ok()
+        .is_some_and(|contents| legacy_provider_owned_by_fi_auth(&contents));
+    if owned {
+        match std::fs::remove_file(&legacy) {
+            Ok(()) => {
+                let _ = writeln!(
+                    diag,
+                    "fi-auth: removed legacy Goose provider {LEGACY_PROVIDER_FILE}"
+                );
+            }
+            Err(_) => {
+                let _ = writeln!(
+                    diag,
+                    "fi-auth: left {} in place; could not remove the legacy Goose provider file",
+                    legacy.display()
+                );
+            }
+        }
+        return;
+    }
+    let _ = writeln!(
+        diag,
+        "fi-auth: left {} in place; it is not an fi-auth Goose provider file",
+        legacy.display()
+    );
 }
 
 /// Flags for `--install goose`.
@@ -193,6 +270,7 @@ pub fn install_from_template(
     let cfg = install::load_install_config(&env)?;
     run_install_preflight(&cfg.issuer, &base_url, resolver, connector, diag)?;
     write_provider_file(&dest, &body)?;
+    cleanup_legacy_provider(&goose_config, diag);
     let _ = writeln!(out, "Installed {}", dest.display());
     let _ = writeln!(out);
     let _ = writeln!(out, "Next:");
@@ -309,7 +387,7 @@ mod tests {
         let value: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(value["auth"]["command"], bin.to_str().unwrap());
         assert_eq!(value["auth"]["args"], serde_json::json!(["--token"]));
-        assert_eq!(value["name"], "custom_fields_gateway");
+        assert_eq!(value["name"], "custom_fields_intelligence_gateway");
         assert_eq!(value["models"][0]["name"], "fields-core");
         assert_eq!(value["models"][0]["context_limit"], 262144);
         assert_eq!(value["models"][1]["name"], "fields-aux");
@@ -376,5 +454,43 @@ mod tests {
         assert!(rel.contains("absolute"), "{rel}");
         let rel_exe = resolve_bin(None, Path::new("target/debug/fi-auth")).unwrap_err();
         assert!(rel_exe.contains("absolute"), "{rel_exe}");
+    }
+
+    fn owned_legacy(command: &str) -> String {
+        format!(
+            r#"{{"name":"{LEGACY_PROVIDER_NAME}","auth":{{"command":{},"args":["--token"]}}}}"#,
+            serde_json::to_string(command).unwrap()
+        )
+    }
+
+    #[test]
+    fn legacy_provider_owned_when_name_args_and_fi_auth_command_match() {
+        assert!(legacy_provider_owned_by_fi_auth(&owned_legacy(
+            "/opt/fi-auth/bin/fi-auth"
+        )));
+        assert!(legacy_provider_owned_by_fi_auth(&owned_legacy("fi-auth")));
+        assert!(legacy_provider_owned_by_fi_auth(&owned_legacy(
+            r"C:\Program Files\fi-auth\fi-auth.exe"
+        )));
+        assert!(legacy_provider_owned_by_fi_auth(&owned_legacy(
+            "/opt/fi-auth/fi-auth.exe"
+        )));
+    }
+
+    #[test]
+    fn legacy_provider_not_owned_for_foreign_command_name_args_or_invalid_json() {
+        assert!(!legacy_provider_owned_by_fi_auth("not json"));
+        assert!(!legacy_provider_owned_by_fi_auth(&owned_legacy(
+            "/usr/bin/other-token"
+        )));
+        assert!(!legacy_provider_owned_by_fi_auth(
+            r#"{"name":"someone_elses_provider","auth":{"command":"/opt/fi-auth/bin/fi-auth","args":["--token"]}}"#
+        ));
+        assert!(!legacy_provider_owned_by_fi_auth(&format!(
+            r#"{{"name":"{LEGACY_PROVIDER_NAME}","auth":{{"command":"/opt/fi-auth/bin/fi-auth","args":["--login"]}}}}"#
+        )));
+        assert!(!legacy_provider_owned_by_fi_auth(&format!(
+            r#"{{"name":"{LEGACY_PROVIDER_NAME}","auth":{{"command":"/opt/fi-auth/bin/fi-auth"}}}}"#
+        )));
     }
 }

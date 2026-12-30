@@ -162,7 +162,7 @@ request, or when the pass expires, because the pass lasts only minutes.
 ### goose
 
 goose already has that hook. The provider file
-`integrations/goose/custom_fields_gateway.json` names the Fields
+`integrations/goose/custom_fields_intelligence_gateway.json` names the Fields
 Intelligence provider, points `base_url` at
 `https://ai.fieldsintelligence.com/v1`, offers models `fields-core`,
 `fields-aux`, then `fields-sec` with `"context_limit": 262144` on each,
@@ -188,6 +188,15 @@ provider file is not written. Honour `GOOSE_PATH_ROOT` and
 `XDG_CONFIG_HOME` the same way goose does: the provider file lands under
 `$GOOSE_PATH_ROOT/config` when that variable is an absolute path,
 otherwise under `$XDG_CONFIG_HOME/goose`, `%APPDATA%\Block\goose\config` on Windows, or `~/.config/goose`.
+
+After a successful write, `--install goose` removes an earlier
+`custom_providers/custom_fields_gateway.json` only when that file is
+clearly fi-auth's: it parses as JSON with `name` equal to
+`custom_fields_gateway`, `auth.args` equal to `["--token"]`, and the
+basename of `auth.command` equal to `fi-auth` or `fi-auth.exe`. Any other
+file at that path is left in place and a note naming the path is printed
+on stderr. `--install goose` does not write Goose `config.yaml` or a
+`GOOSE_PROVIDER` / `active_provider` value.
 
 After install:
 
@@ -491,7 +500,7 @@ mocks).
 | Keychain account | `{client_id}@{issuer}` |
 | Redirect / listen | `http://127.0.0.1:8765/callback`, listener `127.0.0.1:8765` only |
 | HTTP User-Agent | `fi-auth/<version>` |
-| Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\Block\goose\config\custom_providers\custom_fields_gateway.json` on Windows, else `$HOME/.config/goose/custom_providers/custom_fields_gateway.json`. Mode `0600` on Unix. |
+| Goose provider file | `$GOOSE_PATH_ROOT/config/custom_providers/custom_fields_intelligence_gateway.json` if `GOOSE_PATH_ROOT` is absolute, else `$XDG_CONFIG_HOME/goose/custom_providers/custom_fields_intelligence_gateway.json` if `XDG_CONFIG_HOME` is absolute, else `%APPDATA%\Block\goose\config\custom_providers\custom_fields_intelligence_gateway.json` on Windows, else `$HOME/.config/goose/custom_providers/custom_fields_intelligence_gateway.json`. Mode `0600` on Unix. |
 | grok-build config | `$HOME/.grok/config.toml` (or `%USERPROFILE%\.grok\config.toml` on Windows when `HOME` is unset). Mode `0600` on Unix after `fi-auth --install grok`. Shared with the user's other grok-build settings. |
 
 The cache check accepts an existing regular file and leaves its bytes and

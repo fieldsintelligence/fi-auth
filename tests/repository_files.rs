@@ -173,13 +173,18 @@ fn config_example_uses_fi_auth_client_and_issuer() {
 }
 
 /// PASS: provider JSON `auth.command` is `fi-auth`, and provider identity
-/// (name `custom_fields_gateway`, engine `openai`, first model `fields-core`)
+/// (name `custom_fields_intelligence_gateway`, engine `openai`, first model `fields-core`)
 /// is unchanged. `fields-aux` is listed second. `fields-sec` is listed third.
 #[test]
 fn provider_json_command_is_fi_auth_and_identity_is_kept() {
-    let v: serde_json::Value =
-        serde_json::from_str(&read("integrations/goose/custom_fields_gateway.json")).unwrap();
-    assert_eq!(v["name"], "custom_fields_gateway", "provider id");
+    let v: serde_json::Value = serde_json::from_str(&read(
+        "integrations/goose/custom_fields_intelligence_gateway.json",
+    ))
+    .unwrap();
+    assert_eq!(
+        v["name"], "custom_fields_intelligence_gateway",
+        "provider id"
+    );
     assert_eq!(v["engine"], "openai", "engine");
     assert_eq!(v["models"][0]["name"], "fields-core", "first model");
     assert_eq!(
@@ -208,18 +213,18 @@ fn provider_json_command_is_fi_auth_and_identity_is_kept() {
 
 // ---------------------------------------------------------------- Paths
 
-/// PASS: tests/provider_json.rs reads `integrations/goose/custom_fields_gateway.json`
-/// and no longer reads `../custom_fields_gateway.json` above the manifest dir.
+/// PASS: tests/provider_json.rs reads `integrations/goose/custom_fields_intelligence_gateway.json`
+/// and no longer reads `../custom_fields_intelligence_gateway.json` above the manifest dir.
 #[test]
 fn provider_json_test_reads_integrations_goose() {
     let t = read("tests/provider_json.rs");
     assert!(
-        !t.contains("\"/../custom_fields_gateway.json\""),
-        "PASS needs no \"/../custom_fields_gateway.json\" in tests/provider_json.rs"
+        !t.contains("\"/../custom_fields_intelligence_gateway.json\""),
+        "PASS needs no \"/../custom_fields_intelligence_gateway.json\" in tests/provider_json.rs"
     );
     assert!(
-        t.contains("integrations/goose/custom_fields_gateway.json"),
-        "PASS needs tests/provider_json.rs to read integrations/goose/custom_fields_gateway.json"
+        t.contains("integrations/goose/custom_fields_intelligence_gateway.json"),
+        "PASS needs tests/provider_json.rs to read integrations/goose/custom_fields_intelligence_gateway.json"
     );
 }
 
@@ -252,7 +257,7 @@ fn goose_install_is_native_rust() {
     );
     let t = read("src/goose.rs");
     assert!(
-        t.contains("integrations/goose/custom_fields_gateway.json"),
+        t.contains("integrations/goose/custom_fields_intelligence_gateway.json"),
         "PASS needs src/goose.rs to embed the provider JSON"
     );
     assert!(
