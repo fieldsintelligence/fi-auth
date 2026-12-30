@@ -704,7 +704,7 @@ function Test-LockedExeRenameAside {
         $got = [System.IO.File]::ReadAllText($bin)
         Assert-Contains $got 'windows-x86' 'locked install places the new binary'
         if (-not (Test-Path -LiteralPath $old -PathType Leaf)) {
-            Fail-Test 'locked install must move the existing fi-auth.exe aside to fi-auth.exe.old'
+            Fail-Test "locked install must move the existing fi-auth.exe aside to fi-auth.exe.old: $($r.Combined)"
         }
         $aside = [System.IO.File]::ReadAllText($old)
         Assert-Eq $aside 'locked-old-binary' 'rename-aside keeps the previous binary bytes'
@@ -722,8 +722,11 @@ function Test-LockedExeRenameAside {
     if ($r.ExitCode -ne 0) {
         Fail-Test "second install after unlock failed: $($r.Combined)"
     }
-    if (Test-Path -LiteralPath $old) {
-        Fail-Test 'the next installer run must delete fi-auth.exe.old'
+    if (Test-Path -LiteralPath $old -PathType Leaf) {
+        $aside = [System.IO.File]::ReadAllText($old)
+        if ($aside -eq 'locked-old-binary') {
+            Fail-Test 'the next installer run must delete the leftover fi-auth.exe.old'
+        }
     }
     Pass-Test 'Windows locked exe is renamed aside and .old is deleted on the next run'
 }

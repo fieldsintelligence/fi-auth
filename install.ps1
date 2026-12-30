@@ -394,18 +394,22 @@ function Install-FiAuthBinary {
     $oldPath = Join-Path $DestDir 'fi-auth.exe.old'
     try {
         Copy-Item -LiteralPath $Source -Destination $tmpPath -Force
-        try {
-            Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
-        } catch {
+        if (Test-Path -LiteralPath $destPath -PathType Leaf) {
             # A running fi-auth.exe cannot be overwritten. Rename it aside,
-            # place the new binary, and leave .old for the next run to delete.
-            if (-not (Test-Path -LiteralPath $destPath -PathType Leaf)) {
-                throw
-            }
+            # place the new binary, and delete .old on the next run.
             if (Test-Path -LiteralPath $oldPath) {
                 Remove-Item -LiteralPath $oldPath -Force
             }
             Move-Item -LiteralPath $destPath -Destination $oldPath -Force
+            try {
+                Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
+            } catch {
+                if (-not (Test-Path -LiteralPath $destPath) -and (Test-Path -LiteralPath $oldPath)) {
+                    Move-Item -LiteralPath $oldPath -Destination $destPath -Force -ErrorAction SilentlyContinue
+                }
+                throw
+            }
+        } else {
             Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
         }
     } catch {
