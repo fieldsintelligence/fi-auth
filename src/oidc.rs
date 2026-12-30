@@ -122,7 +122,12 @@ pub fn http_client_pinned(
         if pin.host.is_empty() || pin.addrs.is_empty() {
             continue;
         }
-        builder = builder.resolve_to_addrs(&pin.host, &pin.addrs);
+        let host = crate::preflight::normalize_host(&pin.host);
+        builder = builder.resolve_to_addrs(&host, &pin.addrs);
+        // URL hosts may still carry the DNS trailing dot (`host.`); pin both
+        // forms to the addresses the guard already checked.
+        let dotted = format!("{host}.");
+        builder = builder.resolve_to_addrs(&dotted, &pin.addrs);
     }
     builder
         .build()
