@@ -400,8 +400,16 @@ struct Target {
 
 /// Lowercase a DNS name and strip one trailing dot so `host.` and `host`
 /// pin and compare as the same host.
-pub fn normalize_host(name: &str) -> String {
-    name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase()
+///
+/// Two or more trailing dots are refused. Stripping only one would leave
+/// `host.` as the pin key, and a later lookup of `host..` would miss it.
+pub fn normalize_host(name: &str) -> Result<String, String> {
+    let lower = name.to_ascii_lowercase();
+    let stripped = lower.strip_suffix('.').unwrap_or(lower.as_str());
+    if stripped.ends_with('.') {
+        return Err(format!("fi-auth: {name} has more than one trailing dot"));
+    }
+    Ok(stripped.to_string())
 }
 
 /// Host used to decide whether two URLs are the same place, lowercase and
@@ -419,7 +427,7 @@ fn parse_target(raw: &str) -> Result<Target, String> {
     let port = url.port().unwrap_or(443);
     match url.host() {
         Some(url::Host::Domain(name)) if !name.is_empty() => {
-            let host = normalize_host(name);
+            let host = normalize_host(name)?;
             let host_key = host.clone();
             Ok(Target {
                 host,

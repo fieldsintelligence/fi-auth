@@ -980,6 +980,57 @@ fn trailing_dot_host_pins_match_the_same_name_without_the_dot() {
 }
 
 #[test]
+fn host_without_a_trailing_dot_pins_the_normalized_name() {
+    let resolver = FakeResolver {
+        addrs: vec![ip("198.18.128.7")],
+        calls: Mutex::new(Vec::new()),
+    };
+    let connector = FakeConnector {
+        up: Vec::new(),
+        calls: Mutex::new(Vec::new()),
+    };
+    let mut err = Vec::new();
+    let pins = run(
+        &["https://Host.Example/v1"],
+        &resolver,
+        &connector,
+        &mut err,
+    )
+    .unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].host, "host.example");
+    assert_eq!(resolver.calls.lock().unwrap().as_slice(), ["host.example"]);
+}
+
+/// Two or more trailing dots must fail closed in preflight. The name is
+/// not resolved, so a later HTTP lookup cannot miss the pin and fall
+/// back to system DNS.
+#[test]
+fn two_or_more_trailing_dots_are_rejected_before_resolve() {
+    for url in [
+        "https://ai.fieldsintelligence.com../v1",
+        "https://ai.fieldsintelligence.com.../v1",
+        "https://Host.Example../v1",
+        "https://host.example.../v1",
+    ] {
+        let err = fi_auth::preflight::host_key(url).unwrap_err();
+        assert!(err.contains("more than one trailing dot"), "{url}: {err}");
+        let o = drive(url, &["198.18.128.7"], &[]);
+        let msg = match &o.result {
+            Err(msg) => msg.clone(),
+            Ok(()) => panic!("{url} must be rejected"),
+        };
+        assert!(msg.contains("more than one trailing dot"), "{url}: {msg}");
+        assert!(
+            o.looked_up.is_empty(),
+            "{url} must not be resolved: {:?}",
+            o.looked_up
+        );
+        assert_no_connect(&o);
+    }
+}
+
+#[test]
 fn goose_install_does_not_reimplement_the_address_rule() {
     let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/goose.rs"));
     let shared = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/install.rs"));

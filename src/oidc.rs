@@ -106,10 +106,25 @@ pub fn http_client() -> Result<reqwest::blocking::Client, String> {
     http_client_pinned(&[])
 }
 
+/// Rewrite a request URL so its host is the same normalized form as the pin.
+///
+/// `host.` becomes `host`. Two or more trailing dots fail closed.
+fn url_with_normalized_host(mut url: Url) -> Result<Url, String> {
+    if let Some(url::Host::Domain(name)) = url.host() {
+        let host = crate::preflight::normalize_host(name)?;
+        if host != name {
+            url.set_host(Some(&host))
+                .map_err(|e| format!("fi-auth: cannot normalize host: {e}"))?;
+        }
+    }
+    Ok(url)
+}
+
 /// [`http_client`] pinned to the addresses the guard checked.
 ///
 /// Each named host is resolved only from `pins`. TLS verification and SNI
-/// still use the URL hostname. Redirects stay disabled.
+/// still use the URL hostname. Redirects stay disabled. Request URLs use
+/// the same normalized host as the pin, so `host.` looks up `host`.
 pub fn http_client_pinned(
     pins: &[crate::preflight::HostPin],
 ) -> Result<reqwest::blocking::Client, String> {
@@ -122,12 +137,8 @@ pub fn http_client_pinned(
         if pin.host.is_empty() || pin.addrs.is_empty() {
             continue;
         }
-        let host = crate::preflight::normalize_host(&pin.host);
-        builder = builder.resolve_to_addrs(&host, &pin.addrs);
-        // URL hosts may still carry the DNS trailing dot (`host.`); pin both
-        // forms to the addresses the guard already checked.
-        let dotted = format!("{host}.");
-        builder = builder.resolve_to_addrs(&dotted, &pin.addrs);
+        // `pin.host` is already the single normalized form from preflight.
+        builder = builder.resolve_to_addrs(&pin.host, &pin.addrs);
     }
     builder
         .build()
@@ -156,7 +167,7 @@ pub fn fetch_discovery_within(
     issuer: &str,
     timeout: Duration,
 ) -> Result<Endpoints, String> {
-    let url = discovery_url(issuer)?;
+    let url = url_with_normalized_host(discovery_url(issuer)?)?;
     let resp = client
         .get(url.clone())
         .timeout(timeout)
@@ -345,8 +356,9 @@ fn post_token(
     timeout: Duration,
 ) -> Result<(reqwest::StatusCode, String), String> {
     check_url_scheme(token_endpoint)?;
+    let token_endpoint = url_with_normalized_host(token_endpoint.clone())?;
     let resp = client
-        .post(token_endpoint.clone())
+        .post(token_endpoint)
         .header("Accept", "application/json")
         .timeout(timeout)
         .form(form)
@@ -372,8 +384,9 @@ pub fn revoke_token(
     client_id: &str,
 ) -> Result<(), String> {
     check_url_scheme(endpoint)?;
+    let endpoint = url_with_normalized_host(endpoint.clone())?;
     let resp = client
-        .post(endpoint.clone())
+        .post(endpoint)
         .header("Accept", "application/json")
         .form(&[
             ("token", token),

@@ -228,7 +228,7 @@ fn installer_url_at_commit_uses_the_attested_sha_not_a_tag() {
             "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/4b522d46a254f9ce1992d77b581ad7f41a00c016/install.sh"
         );
     }
-    assert!(upgrade::installer_url_at_commit("v0.5.2").is_err());
+    assert!(upgrade::installer_url_at_commit("v0.5.3").is_err());
     assert!(upgrade::installer_url_at_commit("main").is_err());
     assert!(upgrade::installer_url_at_commit("4b522d4").is_err());
 }
@@ -253,16 +253,16 @@ fn upgrade_fetches_the_installer_from_the_attested_commit() {
 
 #[test]
 fn installer_url_matches_the_platform_and_resolved_tag() {
-    let url = installer_url("v0.5.2").unwrap();
+    let url = installer_url("v0.5.3").unwrap();
     if cfg!(windows) {
         assert_eq!(
             url,
-            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.2/install.ps1"
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.3/install.ps1"
         );
     } else {
         assert_eq!(
             url,
-            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.2/install.sh"
+            "https://raw.githubusercontent.com/fieldsintelligence/fi-auth/v0.5.3/install.sh"
         );
     }
 }
@@ -324,7 +324,7 @@ fn installer_child_clears_download_seams_and_receives_local_files() {
     std::env::set_var("FI_AUTH_LATEST_URL", "https://example.invalid/latest");
     std::env::set_var("FI_AUTH_INSTALL_LIB", "1");
     let code =
-        upgrade::run_installer_with_local_files(&script, dir.path(), "v0.5.2", &archive, &sums)
+        upgrade::run_installer_with_local_files(&script, dir.path(), "v0.5.3", &archive, &sums)
             .unwrap();
     std::env::remove_var("FI_AUTH_DOWNLOAD_BASE");
     std::env::remove_var("FI_AUTH_LATEST_URL");
@@ -530,14 +530,14 @@ fn is_cargo_install_matches_the_cargo_bin_directory() {
 fn lower_latest_is_refused_without_allow_downgrade() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
-    host.version = "0.5.2".into();
+    host.version = "0.5.3".into();
     host.latest = Ok("v0.5.0".into());
     let (code, stdout, stderr) = run_upgrade(&host, false);
     assert_ne!(code, 0);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "latest 0.5.0 is older than installed 0.5.2; use --allow-downgrade to downgrade\n"
+        "latest 0.5.0 is older than installed 0.5.3; use --allow-downgrade to downgrade\n"
     );
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
@@ -548,14 +548,14 @@ fn lower_latest_is_refused_without_allow_downgrade() {
 fn lower_latest_with_force_is_still_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
-    host.version = "0.5.2".into();
+    host.version = "0.5.3".into();
     host.latest = Ok("v0.5.0".into());
     let (code, stdout, stderr) = run_upgrade(&host, true);
     assert_ne!(code, 0);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "latest 0.5.0 is older than installed 0.5.2; use --allow-downgrade to downgrade\n"
+        "latest 0.5.0 is older than installed 0.5.3; use --allow-downgrade to downgrade\n"
     );
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
@@ -566,7 +566,7 @@ fn lower_latest_with_force_is_still_refused() {
 fn lower_latest_with_allow_downgrade_proceeds() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
-    host.version = "0.5.2".into();
+    host.version = "0.5.3".into();
     host.latest = Ok("v0.5.0".into());
     host.new_version_line = "fi-auth 0.5.0".into();
     let (code, stdout, stderr) = run_upgrade_flags(&host, false, true);
@@ -575,7 +575,7 @@ fn lower_latest_with_allow_downgrade_proceeds() {
     assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.0"));
     assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
     assert!(
-        stdout.contains("fi-auth 0.5.2 -> fi-auth 0.5.0"),
+        stdout.contains("fi-auth 0.5.3 -> fi-auth 0.5.0"),
         "{stdout}"
     );
 }
@@ -600,15 +600,15 @@ fn higher_latest_upgrades() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::outdated(dir.path());
     host.version = "0.5.0".into();
-    host.latest = Ok("v0.5.2".into());
-    host.new_version_line = "fi-auth 0.5.2".into();
+    host.latest = Ok("v0.5.3".into());
+    host.new_version_line = "fi-auth 0.5.3".into();
     let (code, stdout, stderr) = run_upgrade(&host, false);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(host.ran_installer.get());
-    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.2"));
+    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.3"));
     assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
     assert!(
-        stdout.contains("fi-auth 0.5.0 -> fi-auth 0.5.2"),
+        stdout.contains("fi-auth 0.5.0 -> fi-auth 0.5.3"),
         "{stdout}"
     );
 }
@@ -617,14 +617,14 @@ fn higher_latest_upgrades() {
 fn prerelease_latest_is_a_downgrade_from_the_matching_release() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
-    host.version = "0.5.2".into();
-    host.latest = Ok("v0.5.2-rc.1".into());
+    host.version = "0.5.3".into();
+    host.latest = Ok("v0.5.3-rc.1".into());
     let (code, stdout, stderr) = run_upgrade(&host, false);
     assert_ne!(code, 0);
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
         stderr,
-        "latest 0.5.2-rc.1 is older than installed 0.5.2; use --allow-downgrade to downgrade\n"
+        "latest 0.5.3-rc.1 is older than installed 0.5.3; use --allow-downgrade to downgrade\n"
     );
     assert!(!host.ran_installer.get());
     assert!(host.fetched_url.borrow().is_none());
@@ -636,15 +636,15 @@ fn prerelease_latest_upgrades_an_older_release() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::outdated(dir.path());
     host.version = "0.5.0".into();
-    host.latest = Ok("v0.5.2-rc.1".into());
-    host.new_version_line = "fi-auth 0.5.2-rc.1".into();
+    host.latest = Ok("v0.5.3-rc.1".into());
+    host.new_version_line = "fi-auth 0.5.3-rc.1".into();
     let (code, stdout, stderr) = run_upgrade(&host, false);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(host.ran_installer.get());
-    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.2-rc.1"));
+    assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.3-rc.1"));
     assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
     assert!(
-        stdout.contains("fi-auth 0.5.0 -> fi-auth 0.5.2-rc.1"),
+        stdout.contains("fi-auth 0.5.0 -> fi-auth 0.5.3-rc.1"),
         "{stdout}"
     );
 }
@@ -653,7 +653,7 @@ fn prerelease_latest_upgrades_an_older_release() {
 fn force_and_allow_downgrade_reinstall_a_lower_latest() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = FakeHost::up_to_date(dir.path());
-    host.version = "0.5.2".into();
+    host.version = "0.5.3".into();
     host.latest = Ok("v0.5.0".into());
     host.new_version_line = "fi-auth 0.5.0".into();
     let (code, stdout, stderr) = run_upgrade_flags(&host, true, true);
@@ -662,7 +662,7 @@ fn force_and_allow_downgrade_reinstall_a_lower_latest() {
     assert_eq!(host.ran_tag.borrow().as_deref(), Some("v0.5.0"));
     assert_eq!(std::fs::read(&host.exe).unwrap(), b"new-binary");
     assert!(
-        stdout.contains("fi-auth 0.5.2 -> fi-auth 0.5.0"),
+        stdout.contains("fi-auth 0.5.3 -> fi-auth 0.5.0"),
         "{stdout}"
     );
 }

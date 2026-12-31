@@ -395,6 +395,184 @@ fn trailing_dot_issuer_is_pinned_against_rebinding() {
     );
 }
 
+/// `host` and `host.` are the same pin. The HTTP client must dial the
+/// guard-approved address for the bare name, not a later loopback answer.
+#[test]
+fn bare_host_is_pinned_against_rebinding() {
+    if !ensure_approved_bind() {
+        return;
+    }
+
+    let port = {
+        let l = TcpListener::bind(SocketAddr::new(ip(APPROVED), 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        port
+    };
+    let issuer = format!("http://localhost:{port}{ISSUER_PATH}");
+    let token_endpoint = format!("http://localhost:{port}/application/o/token/");
+    let issuer_for_http = issuer.clone();
+    let token_for_http = token_endpoint.clone();
+    let approved = Tap::http(
+        SocketAddr::new(ip(APPROVED), port),
+        move |method, target| {
+            if method == "GET" && target.contains("openid-configuration") {
+                (200, discovery_body(&issuer_for_http, &token_for_http))
+            } else if method == "POST" && target.contains("/token") {
+                (200, token_body())
+            } else {
+                (404, String::new())
+            }
+        },
+    );
+    let rebound = bind_rebound(port);
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = write_expired_cache(dir.path());
+    let store = MemoryStore::with(OLD_RT);
+    let resolver = RebindResolver::new();
+    let mut diag = Vec::new();
+    let result = run_print_with(
+        &cache,
+        &cfg(&issuer),
+        &store,
+        NOW,
+        REFRESH_BUDGET,
+        &resolver,
+        &NoConnector,
+        &mut diag,
+    );
+
+    assert_eq!(
+        rebound_hits(&rebound),
+        0,
+        "bare host followed a rebound loopback address"
+    );
+    assert!(
+        approved.hits() >= 1,
+        "bare host did not use the guard-approved address; refresh={result:?} stderr={}",
+        String::from_utf8_lossy(&diag)
+    );
+}
+
+/// Two trailing dots must fail closed before any HTTP dial. A pin stored
+/// under a twice-normalized key would miss, and the client would fall
+/// back to system DNS.
+#[test]
+fn two_trailing_dots_are_rejected_and_never_dial() {
+    if !ensure_approved_bind() {
+        return;
+    }
+
+    let port = {
+        let l = TcpListener::bind(SocketAddr::new(ip(APPROVED), 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        port
+    };
+    // HTTPS so the loopback http rule cannot reject this name for a
+    // different reason. TLS will not complete; the check is that nothing
+    // is dialed.
+    let issuer = format!("https://localhost..:{port}{ISSUER_PATH}");
+    let approved = Tap::http(SocketAddr::new(ip(APPROVED), port), |_method, _target| {
+        (404, String::new())
+    });
+    let rebound = bind_rebound(port);
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = write_expired_cache(dir.path());
+    let store = MemoryStore::with(OLD_RT);
+    let resolver = RebindResolver::new();
+    let mut diag = Vec::new();
+    let result = run_print_with(
+        &cache,
+        &cfg(&issuer),
+        &store,
+        NOW,
+        REFRESH_BUDGET,
+        &resolver,
+        &NoConnector,
+        &mut diag,
+    );
+
+    assert!(
+        result.is_err(),
+        "localhost.. must fail closed; refresh={result:?} stderr={}",
+        String::from_utf8_lossy(&diag)
+    );
+    let stderr = String::from_utf8_lossy(&diag);
+    assert!(
+        stderr.contains("more than one trailing dot")
+            || format!("{result:?}").contains("more than one trailing dot"),
+        "rejection must name the trailing-dot rule; refresh={result:?} stderr={stderr}"
+    );
+    assert_eq!(
+        approved.hits(),
+        0,
+        "localhost.. must not dial the approved address"
+    );
+    assert_eq!(
+        rebound_hits(&rebound),
+        0,
+        "localhost.. must not fall back to system DNS"
+    );
+}
+
+/// Three trailing dots are the same class of name as two: reject, do not
+/// resolve, do not dial.
+#[test]
+fn three_trailing_dots_are_rejected_and_never_dial() {
+    if !ensure_approved_bind() {
+        return;
+    }
+
+    let port = {
+        let l = TcpListener::bind(SocketAddr::new(ip(APPROVED), 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        drop(l);
+        port
+    };
+    let issuer = format!("https://localhost...:{port}{ISSUER_PATH}");
+    let approved = Tap::http(SocketAddr::new(ip(APPROVED), port), |_method, _target| {
+        (404, String::new())
+    });
+    let rebound = bind_rebound(port);
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache = write_expired_cache(dir.path());
+    let store = MemoryStore::with(OLD_RT);
+    let resolver = RebindResolver::new();
+    let mut diag = Vec::new();
+    let result = run_print_with(
+        &cache,
+        &cfg(&issuer),
+        &store,
+        NOW,
+        REFRESH_BUDGET,
+        &resolver,
+        &NoConnector,
+        &mut diag,
+    );
+
+    assert!(
+        result.is_err(),
+        "localhost... must fail closed; refresh={result:?} stderr={}",
+        String::from_utf8_lossy(&diag)
+    );
+    let stderr = String::from_utf8_lossy(&diag);
+    assert!(
+        stderr.contains("more than one trailing dot")
+            || format!("{result:?}").contains("more than one trailing dot"),
+        "rejection must name the trailing-dot rule; refresh={result:?} stderr={stderr}"
+    );
+    assert_eq!(approved.hits(), 0, "localhost... must not dial");
+    assert_eq!(
+        rebound_hits(&rebound),
+        0,
+        "localhost... must not fall back to system DNS"
+    );
+}
+
 /// Same-host refresh: the HTTP client must use the address the guard
 /// checked, not a later loopback answer.
 #[test]
